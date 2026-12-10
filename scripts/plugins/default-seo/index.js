@@ -17,7 +17,7 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// plugins/default-seo/index.ts
+// packages/plugins/default-seo/index.ts
 var index_exports = {};
 __export(index_exports, {
   default: () => defaultSeoPlugin
@@ -25,7 +25,7 @@ __export(index_exports, {
 module.exports = __toCommonJS(index_exports);
 var SUMMARY_LENGTH = 120;
 function toPlainText(content) {
-  return content.replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#*`>_~\-|]/g, " ").replace(/\s+/g, " ").trim();
+  return content.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, " ").replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/<[^>]+>/g, " ").replace(/[#*`>_~\-|]/g, " ").replace(/\s+/g, " ").trim();
 }
 function defaultSeoPlugin(ctx) {
   const config = ctx.config || {};
@@ -33,7 +33,8 @@ function defaultSeoPlugin(ctx) {
     // 保存文章前：无 summary 时从 content 截取前 120 字符；coverImage 缺失时保留不动
     beforeSavePost(post, meta) {
       const summary = typeof post.summary === "string" ? post.summary.trim() : "";
-      if (!summary) {
+      const invalidSummary = /^---\s*[\s\S]*?\n---/.test(summary) || /^(title|tags|author|date|categories)\s*:/i.test(summary);
+      if (!summary || invalidSummary) {
         const content = typeof post.content === "string" ? post.content : "";
         if (content) {
           const text = toPlainText(content);

@@ -6,9 +6,11 @@ const SUMMARY_LENGTH = 120;
 // 去除 Markdown 语法符号得到纯文本
 function toPlainText(content: string): string {
   return content
+    .replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, ' ') // YAML frontmatter
     .replace(/```[\s\S]*?```/g, ' ')   // 代码块
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ') // 图片
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // 链接保留文字
+    .replace(/<[^>]+>/g, ' ')          // 内联 HTML
     .replace(/[#*`>_~\-|]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -24,7 +26,9 @@ export default function defaultSeoPlugin(ctx: PluginContext): ExtensionHandlers 
     // 保存文章前：无 summary 时从 content 截取前 120 字符；coverImage 缺失时保留不动
     beforeSavePost(post: Record<string, unknown>, meta) {
       const summary = typeof post.summary === 'string' ? post.summary.trim() : '';
-      if (!summary) {
+      // 旧版本会把 frontmatter 误当正文写进摘要，命中这些特征时重新生成
+      const invalidSummary = /^---\s*[\s\S]*?\n---/.test(summary) || /^(title|tags|author|date|categories)\s*:/i.test(summary);
+      if (!summary || invalidSummary) {
         const content = typeof post.content === 'string' ? post.content : '';
         if (content) {
           const text = toPlainText(content);
