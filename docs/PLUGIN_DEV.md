@@ -2202,17 +2202,18 @@ interface EditorActionDef {
 }
 ```
 
-宿主：`lib/plugin/ui.ts` 的 `collectEditorActions`；接口 `GET /api/plugin/editor-actions`；前端 `components/admin/MilkdownEditor.tsx`。
+宿主：`lib/plugin/ui.ts` 的 `collectEditorActions`；接口 `GET /api/plugin/editor-actions`；前端 `components/admin/MomarkEditor.tsx`。
 
 前端行为：
 
-- 页面加载时请求工具按钮列表。
-- 每个按钮显示 `label`，`shortcut` 仅作为 `title` 提示，不注册真实快捷键。
-- 点击时：
-  - 取当前选区文本。
-  - 若有 `insert`，把 `{selection}` 替换为选中文本。
-  - 若有 `wrap`，把选中文本前后包裹。
-  - 使用 `document.execCommand('insertText')` 写入。
+- 编辑器挂载时请求工具按钮列表，通过 `el.addTool()` 注册到 Momark 工具栏（锚点在 `emoji` 之后）。
+- 每个按钮显示 `label`，`shortcut` 仅作为 tooltip 提示，不注册真实快捷键。
+- `icon` 支持内联 SVG：宿主校验以 `<svg` 开头且不含 `<script`，否则回退内置拼图图标。
+- 点击时走 Momark 原生 `onClick(ctx)`：
+  - `ctx.getSelection().text` 取当前选区文本。
+  - 有 `wrap` 时，把选中文本前后包裹后 `ctx.replaceSelection()`（优先于 `insert`）。
+  - 否则有 `insert` 时，把 `{selection}` 替换为选中文本后 `ctx.insert()`。
+  - 产生的修改会触发 `momark:change`，进入正常未保存状态。
 - 没有任何 `insert`/`wrap` 的按钮点击后通常没有效果。
 
 失败：收集异常返回空列表；按钮不影响编辑器主流程。
