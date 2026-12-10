@@ -226,15 +226,36 @@ export interface TabDef {
         default: ComponentType;
     }>);
 }
-export interface EditorActionDef {
+/** 编辑器工具请求：点击后调用插件自身 customApi，用返回文本修改文章 */
+export interface EditorToolRequestDef {
+    /** 相对插件自身的 API 路径，如 '/rewrite'；宿主请求 /api/plugin/<插件slug><path> */
+    path: string;
+    /** 请求方法，默认 POST */
+    method?: 'GET' | 'POST';
+    /** 返回文本的应用方式：insert 光标处插入；replace 替换当前选区；默认 insert */
+    apply?: 'insert' | 'replace';
+}
+/** 编辑器工具按钮/菜单项定义 */
+export interface EditorToolItemDef {
     key: string;
     label: string;
+    /** 内联 SVG 图标，如 '<svg ...>...</svg>' */
     icon?: string;
-    /** 插入的文本模板，支持 {selection} 占位当前选中内容 */
+    /** 悬浮提示，缺省使用 label */
+    tooltip?: string;
+    /** 插入模板，支持 {selection} 当前选中内容、{text} 当前全文 */
     insert?: string;
-    /** 包裹选中内容的前后缀，如 ['**', '**'] */
+    /** 包裹选中内容的前后缀，如 ['**', '**']，优先于 insert */
     wrap?: [string, string];
     shortcut?: string;
+    /** 请求插件 API，用返回文本插入或替换选区；优先于 insert/wrap */
+    request?: EditorToolRequestDef;
+}
+export interface EditorActionDef extends EditorToolItemDef {
+    /** 下拉菜单项；提供后按钮渲染为下拉菜单，顶层 insert/wrap/request 不生效 */
+    items?: EditorToolItemDef[];
+    /** 注册到哪个内置工具之后，默认 'emoji' */
+    after?: string;
     permissions?: string[];
 }
 export interface CommentSubjectRefDef {

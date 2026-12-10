@@ -2191,13 +2191,26 @@ customApi: [
 ```ts
 editorCreate?: () => EditorActionDef[];
 
-interface EditorActionDef {
+interface EditorToolRequestDef {
+  path: string;                    // 相对插件自身的 API 路径，如 '/rewrite'
+  method?: 'GET' | 'POST';         // 默认 POST
+  apply?: 'insert' | 'replace';    // 返回文本的应用方式，默认 insert
+}
+
+interface EditorToolItemDef {
   key: string;
   label: string;
-  icon?: string;
-  insert?: string;
+  icon?: string;                   // 内联 SVG
+  tooltip?: string;
+  insert?: string;                 // 支持 {selection} 与 {text}
   wrap?: [string, string];
   shortcut?: string;
+  request?: EditorToolRequestDef;
+}
+
+interface EditorActionDef extends EditorToolItemDef {
+  items?: EditorToolItemDef[];     // 提供后渲染为下拉菜单
+  after?: string;                  // 注册到哪个内置工具之后，默认 'emoji'
   permissions?: string[];
 }
 ```
@@ -2206,24 +2219,58 @@ interface EditorActionDef {
 
 前端行为：
 
-- 编辑器挂载时请求工具按钮列表，通过 `el.addTool()` 注册到 Momark 工具栏（锚点在 `emoji` 之后）。
+- 编辑器挂载时请求工具按钮列表，通过 `el.addTool()` 注册到 Momark 工具栏（默认锚点在 `emoji` 之后，可用 `after` 指定）。
 - 每个按钮显示 `label`，`shortcut` 仅作为 tooltip 提示，不注册真实快捷键。
-- `icon` 支持内联 SVG：宿主校验以 `<svg` 开头且不含 `<script`，否则回退内置拼图图标。
-- 点击时走 Momark 原生 `onClick(ctx)`：
-  - `ctx.getSelection().text` 取当前选区文本。
-  - 有 `wrap` 时，把选中文本前后包裹后 `ctx.replaceSelection()`（优先于 `insert`）。
-  - 否则有 `insert` 时，把 `{selection}` 替换为选中文本后 `ctx.insert()`。
+- `icon` 支持内联 SVG：宿主校验以 `<svg` 开头且不含 `<script`，否则顶层按钮回退内置拼图图标，菜单项则不显示图标。
+- `items` 非空时按钮渲染为 Momark 下拉菜单，菜单项同样支持 `icon`/`insert`/`wrap`/`request`。
+- 点击动作按 `request` → `wrap` → `insert` 的优先级执行：
+  - `request`：向 `/api/plugin/<插件slug><path>` 发请求（POST 体为 `{ action, selection, text }`），把返回的 `text` / `markdown` / `content` 字段或纯文本按 `apply` 插入光标处或替换选区，请求期间按钮显示 loading。
+  - `wrap`：把选中文本前后包裹后 `ctx.replaceSelection()`。
+  - `insert`：把模板中的 `{selection}` 替换为选中文本、`{text}` 替换为当前全文后 `ctx.insert()`。
   - 产生的修改会触发 `momark:change`，进入正常未保存状态。
-- 没有任何 `insert`/`wrap` 的按钮点击后通常没有效果。
+- 没有任何 `request`/`insert`/`wrap` 的按钮点击后没有效果。
 
-失败：收集异常返回空列表；按钮不影响编辑器主流程。
+失败：收集异常返回空列表；`request` 失败仅记录控制台错误并结束 loading，不影响编辑器主流程。
 
 形态：函数返回数组或直接数组都可以，`collectEditorActions` 会先调用函数再展开。推荐按类型声明写函数：
 
 ```ts
 editorCreate: () => [
-  { key: 'spoiler', label: '折叠', insert: '<details><summary>展开</summary>\n{selection}\n</details>' },
+  {
+    key: 'spoiler',
+    label: '折叠',
+    icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/></svg>',
+    insert: '<details><summary>展开</summary>\n{selection}\n</details>',
+  },
+  {
+    key: 'text-tools',
+    label: '文本工具',
+    shortcut: 'Mod+Shift+X',
+    items: [
+      { key: 'upper', label: '转大写', request: { path: '/transform', apply: 'replace' } },
+      { key: 'summary', label: '生成摘要', insert: '\n> {selection}\n' },
+    ],
+  },
 ]
+```
+
+配套的插件自定义 API：
+
+```ts
+customApi: [
+  {
+    method: 'POST',
+    path: '/transform',
+    auth: true,
+    async handler(req) {
+      const { action, selection } = await req.json();
+      if (action === 'upper') {
+        return Response.json({ text: String(selection).toUpperCase() });
+      }
+      return Response.json({ text: selection });
+    },
+  },
+],
 ```
 
 当前运行时可用写法：
@@ -2235,6 +2282,10 @@ const handlers = {
   ],
 } as unknown as ExtensionHandlers;
 ```
+
+底层工具栏渲染契约（分组顺序、`after` 位置解析、图标规范、ID 规则、面板与事件）见 Momark 官方规格：[Momark 工具栏扩展规格](https://github.com/sirvffg/Momark/blob/main/Momark%E5%B7%A5%E5%85%B7%E6%A0%8F%E6%89%A9%E5%B1%95%E8%A7%84%E6%A0%BC.md)。
+
+注意宿主封装与上游默认值存在差异：插件不直接操作 `addTool`，`after` 缺省锚点为 `emoji`（上游默认落到 `extra` 组）；`icon` 只接受内联 SVG 字符串，不支持上游的 Vue 组件形态。
 
 ### 6.8 评论
 
@@ -4887,7 +4938,9 @@ import type {
 | `ListItemOperationDef` | `label`、`icon?`、`variant?`、`onClick?`、`permissions?` |
 | `ListItemFieldDef` | `key`、`label`、`width?`、`sortable?`、`render` |
 | `TabDef` | `key`、`label`、`icon?`、`permissions?`、`component` |
-| `EditorActionDef` | `key`、`label`、`icon?`、`insert?`、`wrap?`、`shortcut?`、`permissions?` |
+| `EditorActionDef` | `key`、`label`、`icon?`、`tooltip?`、`insert?`、`wrap?`、`shortcut?`、`request?`、`items?`、`after?`、`permissions?` |
+| `EditorToolItemDef` | `key`、`label`、`icon?`、`tooltip?`、`insert?`、`wrap?`、`shortcut?`、`request?` |
+| `EditorToolRequestDef` | `path`、`method?`、`apply?` |
 | `CommentFieldDef` | `key`、`label`、`type?`、`required?`、`placeholder?`、`options?`、`defaultValue?` |
 | `CommentSubjectRefDef` | `key`、`label`、`href`、`icon?` |
 | `AdminRouteDef` | `path`、`title`、`icon?`、`group?`、`hideSidebar?`、`component` |
