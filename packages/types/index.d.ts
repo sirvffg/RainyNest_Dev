@@ -61,6 +61,44 @@ export interface PluginContext {
     emitEvent: (name: string, data: unknown) => void;
     /** 订阅宿主/其他插件事件（0.3.3 起支持）；插件卸载/重载时监听器自动清理 */
     events: PluginEventBus;
+    /** 系统级定时任务（0.3.6 起支持）；插件卸载/重载时其注册的任务自动清理 */
+    scheduler: PluginScheduler;
+}
+export type SchedulerTaskStatus = 'ok' | 'error';
+/** 定时任务只读快照（list() 返回） */
+export interface SchedulerTaskInfo {
+    id: string;
+    name: string;
+    description?: string;
+    /** 任务来源：system（宿主内置）或 plugin:<slug>（插件） */
+    source: string;
+    intervalSeconds: number;
+    /** 当前是否在执行中 */
+    running: boolean;
+    runCount: number;
+    errorCount: number;
+    lastStatus: SchedulerTaskStatus | null;
+    lastRunAt: string | null;
+    lastDurationMs: number | null;
+    lastError: string | null;
+    nextRunAt: string | null;
+}
+export interface SchedulerRegisterOptions {
+    /** 任务唯一标识；缺省由 source + name 生成，同 id 重复注册视为更新 */
+    id?: string;
+    name: string;
+    description?: string;
+    /** 执行间隔（秒）；调度器节拍为 20 秒，小于该值按 20 秒处理 */
+    intervalSeconds: number;
+    /** 注册后立即执行一次 */
+    runOnStart?: boolean;
+    handler: () => void | Promise<void>;
+}
+export interface PluginScheduler {
+    /** 注册定时任务；返回取消注册函数 */
+    register: (options: SchedulerRegisterOptions) => () => void;
+    /** 查看全部已注册任务（含宿主内置任务） */
+    list: () => SchedulerTaskInfo[];
 }
 export interface BeforeSavePostMeta {
     patch?: Record<string, any>;

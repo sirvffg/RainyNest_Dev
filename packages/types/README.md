@@ -31,6 +31,52 @@ npx @rainynest/ext pack dist --format zip
 # 产出 my-plugin.zip.rainy-plugin，到 RainyNest 后台「系统 → 插件」上传安装
 ```
 
+## 定时任务（v0.3.6：系统级调度器）
+
+宿主只有一个统一节拍器（20 秒），系统内置任务与插件任务共用，通过 `ctx.scheduler` 注册：
+
+```ts
+import type { PluginContext, ExtensionHandlers } from '@rainynest/plugin-types';
+
+export default function myPlugin(ctx: PluginContext): ExtensionHandlers {
+  ctx.scheduler.register({
+    name: '清理过期缓存',
+    description: '每小时删除超过 7 天的缓存文件',
+    intervalSeconds: 3600,
+    runOnStart: false,
+    handler: async () => {
+      // 抛出的错误会被记录到该任务的 lastError，不影响其他任务
+    },
+  });
+
+  return {};
+}
+```
+
+接口：
+
+```ts
+interface PluginScheduler {
+  register: (options: SchedulerRegisterOptions) => () => void; // 返回取消注册函数
+  list: () => SchedulerTaskInfo[];                             // 查看全部任务（含系统内置）
+}
+
+interface SchedulerRegisterOptions {
+  id?: string;              // 唯一标识，缺省由 source + name 生成；同 id 重复注册视为更新
+  name: string;
+  description?: string;
+  intervalSeconds: number;  // 执行间隔（秒），小于节拍 20 秒按 20 秒处理
+  runOnStart?: boolean;     // 注册后立即执行一次
+  handler: () => void | Promise<void>;
+}
+```
+
+行为约定：
+
+- 任务来源固定为 `plugin:<插件 slug>`，插件卸载、停用、重载时宿主动注销它的全部任务
+- 执行状态（执行次数、失败次数、耗时、最近错误、下次执行时间）由宿主采集，可在后台「系统 → 定时任务」（`/console/system/scheduler`）查看
+- 系统内置任务来源为 `system`，例如定时发布（20 秒）、访问统计聚合（60 秒）、WAL 合并（30 分钟）
+
 ## 主题开发（v0.3.2：Halo 级系统模板）
 
 主题在 `templates/` 下按页面放置 TSX 即可覆盖系统布局：
