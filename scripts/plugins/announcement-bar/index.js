@@ -17,7 +17,7 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// plugins/announcement-bar/index.ts
+// packages/plugins/announcement-bar/index.ts
 var index_exports = {};
 __export(index_exports, {
   default: () => announcementBarPlugin
@@ -33,7 +33,14 @@ function announcementBarPlugin(ctx) {
   const link = (config.link || "").trim();
   const linkText = (config.linkText || "\u67E5\u770B\u8BE6\u60C5").trim();
   const active = enabled && message.length > 0;
-  const quickActions = enabled ? [{ label: "\u7F16\u8F91\u516C\u544A", icon: "megaphone", href: "/console/system/plugins" }] : [];
+  const quickActions = enabled ? [
+    {
+      label: "\u7F16\u8F91\u516C\u544A",
+      icon: "megaphone",
+      href: "/console/system/plugins",
+      permissions: ["plugin:announcement-bar:view"]
+    }
+  ] : [];
   const apiMiddleware = [
     {
       path: "/api/posts",
@@ -61,7 +68,8 @@ function announcementBarPlugin(ctx) {
           label: "\u516C\u544A",
           icon: "megaphone",
           href: link || void 0,
-          order: 10
+          order: 10,
+          permissions: ["plugin:announcement-bar:view"]
         }
       ];
     },

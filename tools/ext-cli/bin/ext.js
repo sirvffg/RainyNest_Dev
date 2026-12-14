@@ -11,8 +11,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { buildOne } = require('../lib/bundle');
-const { validateManifest, scanArtifacts } = require('../lib/validate');
+const { validateManifest, scanArtifacts, checkButtonPermissions } = require('../lib/validate');
 const { pack } = require('../lib/pack');
+
+// 按钮权限校验：按钮型扩展点必须声明 permissions，否则直接失败
+function assertButtonPermissions(dir, kind) {
+  const { errors, warnings } = checkButtonPermissions(dir, kind);
+  for (const w of warnings) console.warn('[ext] ! ' + w);
+  if (errors.length) fail('按钮权限校验未通过:\n  - ' + errors.join('\n  - '));
+}
 
 function fail(msg) {
   console.error('[ext] ✗ ' + msg);
@@ -75,6 +82,7 @@ function cmdBuild(args) {
   const built = buildOne(srcDir, outDir);
   const artifactErrors = scanArtifacts(outDir);
   if (artifactErrors.length) fail(artifactErrors.join('; '));
+  assertButtonPermissions(outDir, check.kind);
 
   console.log(`[ext] ✓ ${check.kind}「${check.manifest.slug}」→ ${outDir}  [${built.join(', ')}]`);
 }
@@ -97,6 +105,9 @@ function cmdBuildAll(args) {
       const built = buildOne(dir, path.join(outRoot, kind, slug));
       const errs = scanArtifacts(path.join(outRoot, kind, slug));
       if (errs.length) { console.error(`[ext] ✗ ${slug}: ${errs.join('; ')}`); continue; }
+      const perm = checkButtonPermissions(path.join(outRoot, kind, slug), check.kind);
+      for (const w of perm.warnings) console.warn(`[ext] ! ${slug}: ${w}`);
+      if (perm.errors.length) { console.error(`[ext] ✗ ${slug}: ${perm.errors.join('; ')}`); continue; }
       console.log(`[ext] ✓ ${kind}/${slug}  [${built.join(', ') || '静态复制'}]`);
       total++;
     }
@@ -109,6 +120,7 @@ function cmdPack(args) {
   const dir = path.resolve(args._[1] || '.');
   const check = validateManifest(dir);
   if (check.errors.length) fail(check.errors.join('; '));
+  assertButtonPermissions(dir, check.kind);
   // 默认格式：插件 zip、主题 gz（用户决策），--format 可覆盖
   const format = args.format ? (args.format === 'gz' ? 'gz' : 'zip') : (check.kind === 'theme' ? 'gz' : 'zip');
   const outDir = path.resolve(args.out || path.join(process.cwd(), 'dist'));

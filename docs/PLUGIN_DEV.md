@@ -859,6 +859,10 @@ const g = globalThis as unknown as {
   - `db/plugins-json/<slug>.run.json`
   - `db/plugins-json/<slug>.config.json`
 - 不保留时先关闭数据库连接，再删除上述文件。
+- 无论是否 `keepData`，都会清理插件注册在系统侧的 RBAC 数据（在删除目录前先读 `plugin.json` 拿到声明）：
+  - `RoleTemplate`：按 `pluginSlug` 删除该插件全部模板（`RoleTemplatePermission` 级联；已基于模板创建的角色 `roleTemplateId` 置空，角色本身与权限保留）。
+  - `Permission`：只删清单 `permissions[].name` 与 `roleTemplates[].permissions` 里声明过、且当前未被任何角色模板或内置角色引用的权限点（`RolePermission` 级联移除绑定）。
+  - 自定义角色上曾经授予的插件权限会随权限点删除一起消失，插件重装后需重新授权。
 - 删除目录使用 `rmDirSafe`，Windows 文件句柄占用时先改名为 `.deleted-<timestamp>` 再删；仍失败则留待启动清扫。
 - 卸载失败返回 500，不保证目录已完全删除。
 
@@ -919,6 +923,7 @@ const g = globalThis as unknown as {
 - 公开前台注入（`injectHeaderAction`、`injectCommentField` 等）目前不按权限隐藏，仍应自行判断。
 - `customApi` 的 `auth: true` 只检查“已登录”，不检查具体权限。
 - 后台 `customAdminRoutes` 页面只受 `/console` 布局的登录校验保护，没有路由级权限。
+- 角色模板只由插件 `plugin.json` 的 `roleTemplates` 提供，主题不参与角色与权限声明。
 
 ### 4.9 后台扩展的权限过滤
 
@@ -929,6 +934,45 @@ const g = globalThis as unknown as {
 - 调用方（如 `/api/console/plugins`、`/api/console/plugin-widgets`、`/api/posts`、`/api/comments`、`/api/plugin/editor-actions`）从 session 读取 `permissions` 传入。
 - 规则：`*` 全部通过；定义无 `permissions`（或空数组）视为公开；否则要求声明的权限名与用户权限有交集。
 - 这是展示层过滤，不构成代码沙箱；插件仍应在 `customApi`、目标页面或组件内部做真正的鉴权。
+
+### 4.10 后台按钮与操作鉴权
+
+插件可以自己决定按钮长什么样、怎么渲染，宿主不做限制；约束在「操作」这一层：按钮点下去之后触发的每个动作都必须自己校验权限。
+
+| 要求 | 说明 |
+| --- | --- |
+| 入口声明 | 按钮通过扩展点声明（`postListItemOperation`、`pluginDetailTab`、`dashboardQuickAction`、`editorCreate` 等），宿主负责把它渲染到对应位置 |
+| 渲染自由 | 按钮的展示形式由插件决定，可以自定义组件、图标、跳转链接 |
+| 展示层过滤不等于鉴权 | 扩展点上的 `permissions` 只决定按钮显不显示；用户绕过按钮直接请求接口时它不生效 |
+| 操作必须鉴权 | 按钮触发的写操作与敏感读操作一律在服务端校验权限：`customApi` 的 `auth: true` 只判断已登录，具体权限要在 handler 内自己查，不能只靠前端隐藏按钮；快捷键、批量操作、快捷入口触发的写入同样要走鉴权接口 |
+| 权限命名统一 | 使用 `资源:动作` 命名，与宿主权限同一套，声明在 `plugin.json.permissions` / `roleTemplates`，启动时自动落库 |
+| 自动消失 | 插件停用或卸载后按钮自动消失，不允许残留占位或报错 |
+| 视觉一致 | 中文文案、`key` 唯一、`order` 控制顺序、图标用开源图标库，交互复用后台按钮样式与入场动画 |
+
+新增一种按钮类型时按固定顺序落地，不允许跳步：
+
+1. `packages/types/index.ts` 的 `ExtensionHandlers` 增加字段
+2. `lib/plugin/engine.ts` 收集该扩展点
+3. `lib/plugin/ui.ts` 增加对应 `collectXxx`（含权限过滤）
+4. 目标后台页面调用 `collectXxx` 渲染
+
+自查：
+
+- 按钮背后的每个接口是否校验了权限，而不是只判断登录
+- 不点按钮直接构造请求，是否会被拒绝
+- `permissions` 是否声明且能在角色权限矩阵看到
+- 停用插件后按钮是否自动消失
+- 后台页面除接入 `collectXxx` 外是否零改动
+
+生成包时会强制校验：`ext build`、`ext build-all`、`ext pack` 都会扫描插件入口里的按钮型扩展点，只要某个按钮定义没写 `permissions`，构建直接失败并列出扩展点与缺失数量，例如：
+
+```text
+[ext] ✗ 按钮权限校验未通过:
+  - injectHeaderAction: 1 个按钮里只有 0 个声明了 permissions（index.js）
+  - dashboardQuickAction: 1 个按钮里只有 0 个声明了 permissions（index.js）
+```
+
+确认是公开按钮、需要跳过校验时，设置环境变量 `EXT_SKIP_PERMISSION_CHECK=1`，此时只打警告不阻断构建。
 
 ---
 

@@ -27,7 +27,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// plugins/reading-time/index.ts
+// packages/plugins/reading-time/index.ts
 var index_exports = {};
 __export(index_exports, {
   default: () => readingTimePlugin

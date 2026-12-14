@@ -17,7 +17,7 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// themes/default/theme.ts
+// packages/themes/default/theme.ts
 var theme_exports = {};
 __export(theme_exports, {
   configToCssVariables: () => configToCssVariables

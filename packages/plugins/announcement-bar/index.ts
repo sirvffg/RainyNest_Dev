@@ -41,7 +41,14 @@ export default function announcementBarPlugin(ctx: PluginContext): ExtensionHand
 
   // 后台仪表盘快捷操作：始终提供入口，便于配置公告
   const quickActions: QuickActionDef[] = enabled
-    ? [{ label: '编辑公告', icon: 'megaphone', href: '/console/system/plugins' }]
+    ? [
+        {
+          label: '编辑公告',
+          icon: 'megaphone',
+          href: '/console/system/plugins',
+          permissions: ['plugin:announcement-bar:view'],
+        },
+      ]
     : [];
 
   // API 过滤器：命中 /api/posts 的 GET 请求时，在宿主响应上追加公告响应头
@@ -78,6 +85,7 @@ export default function announcementBarPlugin(ctx: PluginContext): ExtensionHand
           icon: 'megaphone',
           href: link || undefined,
           order: 10,
+          permissions: ['plugin:announcement-bar:view'],
         },
       ];
     },

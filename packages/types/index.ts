@@ -381,6 +381,9 @@ export interface ExtensionHandlers {
   injectCommentField?: () => CommentFieldDef[];
 
   // 后台 Console UI
+  // 按钮的渲染方式由插件决定，入口通过以下扩展点声明即可
+  // 按钮触发的操作必须在服务端校验权限 permissions 只控制按钮显不显示
+  // customApi 的 auth: true 只判断已登录 不等于权限校验
   dashboardWidget?: DashboardWidgetDef[];
   dashboardQuickAction?: QuickActionDef[];
   postListItemOperation?: ListItemOperationDef[];
