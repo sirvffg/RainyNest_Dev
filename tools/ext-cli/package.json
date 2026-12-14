@@ -1,6 +1,6 @@
 {
   "name": "@rainynest/ext",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "RainyNest 插件/主题开发 CLI：new / build / build-all / pack / dev",
   "bin": { "ext": "bin/ext.js" },
   "type": "commonjs",

@@ -45,21 +45,21 @@ npm view create-rainynest-ext version --registry=https://registry.npmjs.org
 
 ```powershell
 cd "d:\File\代码\网站源码\RainyNest_Dev\packages\types"
-npm publish --access public --registry=`https://registry.npmjs.org` --userconfig "d:\File\代码\网站源码\RainyNest_Dev\.npm-publish.npmrc"
+npm publish --access public --registry=https://registry.npmjs.org --userconfig "d:\File\代码\网站源码\RainyNest_Dev\.npm-publish.npmrc"
 ```
 
 ### 2. `@rainynest/ext`（CLI）
 
 ```powershell
 cd "d:\File\代码\网站源码\RainyNest_Dev\tools\ext-cli"
-npm publish --access public --registry=`https://registry.npmjs.org` --userconfig "d:\File\代码\网站源码\RainyNest_Dev\.npm-publish.npmrc"
+npm publish --access public --registry=https://registry.npmjs.org --userconfig "d:\File\代码\网站源码\RainyNest_Dev\.npm-publish.npmrc"
 ```
 
 ### 3. `create-rainynest-ext`（脚手架，无作用域）
 
 ```powershell
 cd "d:\File\代码\网站源码\RainyNest_Dev\tools\create-rainynest-ext"
-npm publish --registry=`https://registry.npmjs.org` --userconfig "d:\File\代码\网站源码\RainyNest_Dev\.npm-publish.npmrc"
+npm publish --registry=https://registry.npmjs.org --userconfig "d:\File\代码\网站源码\RainyNest_Dev\.npm-publish.npmrc"
 ```
 
 成功标志：终端最后一行输出 `+ @rainynest/plugin-types@x.y.z`（或对应包名+版本）。
@@ -93,6 +93,7 @@ npm i -D @rainynest/plugin-types --registry=https://registry.npmjs.org
 | `EPUBLISHCONFLICT` / `cannot publish over` | 该版本号已存在（npm 不允许覆盖） | 改 `package.json` 版本号后重发 |
 | `command failed` 卡在 `Press ENTER to open in the browser...` | 还没按回车 | 按回车，完成浏览器授权 |
 | 忘记加 `--access public` | 作用域包默认私有，会报权限不足 | 加上参数重发 |
+| `ENOENT ... .npmrc\package.json` | 命令里 URL 两侧误加了反引号，PowerShell 把它当转义符，导致路径变成 `npm publish` 的位置参数 | 去掉反引号，`--registry=https://registry.npmjs.org` 直接写 |
 
 ---
 
