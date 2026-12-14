@@ -46,7 +46,7 @@ export default function announcementBarPlugin(ctx: PluginContext): ExtensionHand
           label: '编辑公告',
           icon: 'megaphone',
           href: '/console/system/plugins',
-          permissions: ['plugin:announcement-bar:view'],
+          permissions: ['plugin:announcement-bar:config'],
         },
       ]
     : [];
@@ -85,7 +85,7 @@ export default function announcementBarPlugin(ctx: PluginContext): ExtensionHand
           icon: 'megaphone',
           href: link || undefined,
           order: 10,
-          permissions: ['plugin:announcement-bar:view'],
+          permissions: ['plugin:announcement-bar:config'],
         },
       ];
     },

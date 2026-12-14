@@ -8,8 +8,8 @@
   "entry": "index.ts",
   "permissions": [
     {
-      "name": "plugin:comment-filter:view",
-      "displayName": "查看评论过滤",
+      "name": "plugin:comment-filter:config",
+      "displayName": "配置评论过滤",
       "group": "插件"
     }
   ],

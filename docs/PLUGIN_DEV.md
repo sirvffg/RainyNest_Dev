@@ -654,7 +654,7 @@ interface ConfigField {
 
 ```text
 PUT /api/console/plugins/<slug>/config
-权限：plugin:config
+权限：plugin:config + 清单 permissions 中任一（未声明则不限制，超管 * 放行）
 请求体：{ "config": { ... } }
 ```
 
@@ -915,6 +915,7 @@ const g = globalThis as unknown as {
 | 宿主后台权限 | `plugin:install`、`plugin:activate`、`plugin:deactivate`、`plugin:config`、`plugin:uninstall` | 是 | 由 `requirePermission` 校验 |
 | 插件清单权限 | `plugin.json.permissions` | 是 | 启动时 upsert 到 `Permission` 表，并参与后台扩展点过滤 |
 | 角色模板权限 | `roleTemplates[].permissions` | 是 | 会 upsert 到权限表并绑定角色模板，供角色系统使用 |
+| 配置入口权限 | `permissions` | 是 | 后台「配置」按钮按 `plugin:config` + 清单权限显示；保存接口服务端二次校验 |
 | 扩展点权限 | `permissions?: string[]` | 部分是 | 后台 Console 扩展点按当前登录用户权限过滤；公开前台注入不强制过滤 |
 
 因此：
@@ -923,6 +924,7 @@ const g = globalThis as unknown as {
 - 公开前台注入（`injectHeaderAction`、`injectCommentField` 等）目前不按权限隐藏，仍应自行判断。
 - `customApi` 的 `auth: true` 只检查“已登录”，不检查具体权限。
 - 后台 `customAdminRoutes` 页面只受 `/console` 布局的登录校验保护，没有路由级权限。
+- 插件清单 `permissions` 有实际入口：后台插件列表的「配置」按钮需要 `plugin:config` 且拥有清单声明的任一权限（未声明则不限制），`PUT /api/console/plugins/<slug>/config` 同样校验，按钮隐藏只是展示层。
 - 角色模板只由插件 `plugin.json` 的 `roleTemplates` 提供，主题不参与角色与权限声明。
 
 ### 4.9 后台扩展的权限过滤
@@ -945,7 +947,7 @@ const g = globalThis as unknown as {
 | 渲染自由 | 按钮的展示形式由插件决定，可以自定义组件、图标、跳转链接 |
 | 展示层过滤不等于鉴权 | 扩展点上的 `permissions` 只决定按钮显不显示；用户绕过按钮直接请求接口时它不生效 |
 | 操作必须鉴权 | 按钮触发的写操作与敏感读操作一律在服务端校验权限：`customApi` 的 `auth: true` 只判断已登录，具体权限要在 handler 内自己查，不能只靠前端隐藏按钮；快捷键、批量操作、快捷入口触发的写入同样要走鉴权接口 |
-| 权限命名统一 | 使用 `资源:动作` 命名，与宿主权限同一套，声明在 `plugin.json.permissions` / `roleTemplates`，启动时自动落库 |
+| 权限命名统一 | 使用 `资源:动作` 命名，与宿主权限同一套，声明在 `plugin.json.permissions` / `roleTemplates`，启动时自动落库。插件固定两个动作：`plugin:<slug>:config`（插件配置，后台「配置」按钮与配置保存接口都校验）、`plugin:<slug>:page`（插件自定义后台页面，侧栏入口按它过滤、页面渲染前再校验）；其他写操作按 `plugin:<slug>:<动作>` 扩展 |
 | 自动消失 | 插件停用或卸载后按钮自动消失，不允许残留占位或报错 |
 | 视觉一致 | 中文文案、`key` 唯一、`order` 控制顺序、图标用开源图标库，交互复用后台按钮样式与入场动画 |
 
@@ -3569,7 +3571,7 @@ apiMiddleware: [
 | `/api/console/plugins/install` | `POST` | `plugin:install` |
 | `/api/console/plugins/<slug>/activate` | `POST` | `plugin:activate` |
 | `/api/console/plugins/<slug>/deactivate` | `POST` | `plugin:deactivate` |
-| `/api/console/plugins/<slug>/config` | `PUT` | `plugin:config` |
+| `/api/console/plugins/<slug>/config` | `PUT` | `plugin:config` + 清单 `permissions` 中任一 |
 | `/api/console/plugins/<slug>` | `DELETE` | `plugin:uninstall` |
 
 ### 9.2 菜单

@@ -8,8 +8,8 @@
   "entry": "index.ts",
   "permissions": [
     {
-      "name": "plugin:default-seo:view",
-      "displayName": "查看 SEO 助手",
+      "name": "plugin:default-seo:config",
+      "displayName": "配置 SEO 助手",
       "group": "插件"
     }
   ],

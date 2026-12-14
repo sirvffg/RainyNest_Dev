@@ -38,7 +38,7 @@ function announcementBarPlugin(ctx) {
       label: "\u7F16\u8F91\u516C\u544A",
       icon: "megaphone",
       href: "/console/system/plugins",
-      permissions: ["plugin:announcement-bar:view"]
+      permissions: ["plugin:announcement-bar:config"]
     }
   ] : [];
   const apiMiddleware = [
@@ -69,7 +69,7 @@ function announcementBarPlugin(ctx) {
           icon: "megaphone",
           href: link || void 0,
           order: 10,
-          permissions: ["plugin:announcement-bar:view"]
+          permissions: ["plugin:announcement-bar:config"]
         }
       ];
     },

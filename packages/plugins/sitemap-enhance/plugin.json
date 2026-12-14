@@ -8,8 +8,8 @@
   "entry": "index.ts",
   "permissions": [
     {
-      "name": "plugin:sitemap-enhance:view",
-      "displayName": "查看 Sitemap 增强",
+      "name": "plugin:sitemap-enhance:config",
+      "displayName": "配置 Sitemap 增强",
       "group": "插件"
     }
   ]

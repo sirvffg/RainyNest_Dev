@@ -8,8 +8,8 @@
   "entry": "index.ts",
   "permissions": [
     {
-      "name": "plugin:rss-feed:view",
-      "displayName": "查看 RSS 订阅",
+      "name": "plugin:rss-feed:config",
+      "displayName": "配置 RSS 订阅",
       "group": "插件"
     }
   ],

@@ -8,8 +8,8 @@
   "entry": "index.ts",
   "permissions": [
     {
-      "name": "plugin:related-posts:view",
-      "displayName": "查看相关文章",
+      "name": "plugin:related-posts:config",
+      "displayName": "配置相关文章",
       "group": "插件"
     }
   ],

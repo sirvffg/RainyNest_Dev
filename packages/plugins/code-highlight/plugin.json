@@ -8,8 +8,8 @@
   "entry": "index.ts",
   "permissions": [
     {
-      "name": "plugin:code-highlight:view",
-      "displayName": "查看代码高亮增强",
+      "name": "plugin:code-highlight:config",
+      "displayName": "配置代码高亮增强",
       "group": "插件"
     }
   ],

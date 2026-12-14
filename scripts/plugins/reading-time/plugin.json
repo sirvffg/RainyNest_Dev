@@ -8,8 +8,8 @@
   "entry": "index.ts",
   "permissions": [
     {
-      "name": "plugin:reading-time:view",
-      "displayName": "查看阅读时间",
+      "name": "plugin:reading-time:config",
+      "displayName": "配置阅读时间",
       "group": "插件"
     }
   ],

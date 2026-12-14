@@ -8,8 +8,8 @@
   "author": "RainyNest Team",
   "permissions": [
     {
-      "name": "plugin:announcement-bar:view",
-      "displayName": "查看公告栏",
+      "name": "plugin:announcement-bar:config",
+      "displayName": "配置公告栏",
       "group": "插件"
     }
   ],
