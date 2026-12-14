@@ -20,6 +20,7 @@ export default function sitemapEnhancePlugin(ctx: PluginContext): ExtensionHandl
       {
         method: 'GET',
         path: '/sitemap.xml',
+        // 公开接口：sitemap 必须允许搜索引擎匿名抓取，只输出已发布内容的标题与链接
         auth: false,
         handler: async () => {
           const base = (ctx.site?.url || 'http://localhost:3000').replace(/\/$/, '');

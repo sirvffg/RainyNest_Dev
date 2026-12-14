@@ -46,6 +46,7 @@ function relatedPostsPlugin(ctx) {
       {
         method: "GET",
         path: "/related",
+        // 公开接口：前台文章页匿名渲染相关文章卡片，只返回已发布文章的标题、链接与摘要
         auth: false,
         handler: async (req) => {
           const params = new URL(req.url).searchParams;

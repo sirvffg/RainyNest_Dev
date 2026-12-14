@@ -61,6 +61,7 @@ function rssFeedPlugin(ctx) {
       {
         method: "GET",
         path: "/rss.xml",
+        // 公开接口：RSS 阅读器需要匿名拉取订阅源，只输出已发布文章
         auth: false,
         handler: async () => {
           const base = (ctx.site?.url || "http://localhost:3000").replace(/\/$/, "");
@@ -98,6 +99,7 @@ function rssFeedPlugin(ctx) {
       {
         method: "GET",
         path: "/atom.xml",
+        // 公开接口：Atom 阅读器需要匿名拉取订阅源，只输出已发布文章
         auth: false,
         handler: async () => {
           const base = (ctx.site?.url || "http://localhost:3000").replace(/\/$/, "");
