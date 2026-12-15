@@ -660,6 +660,25 @@ PUT /api/console/plugins/<slug>/config
 
 宿主执行 `replace`，即整体覆盖 `<slug>.config.json`，不是浅合并。随后 `resetPluginCache()` 与 `revalidateSitePages()`。
 
+**字段级权限**：任意字段可声明 `permission`，让同一个配置页里的不同配置项受不同权限控制。
+
+```jsonc
+"configSchema": {
+  "basic": {
+    "label": "基础设置",
+    "fields": {
+      "enabled": { "type": "switch", "label": "启用" },
+      "timeout": { "type": "number", "label": "超时时间", "permission": "plugin:my-plugin:timeout" }
+    }
+  }
+}
+```
+
+- 权限名同样要写进 `plugin.json` 的 `permissions`，否则角色矩阵里没有可勾选项
+- 后台：无权限的字段不渲染，弹窗顶部提示「以下配置项需要额外权限」并列出字段与权限名
+- 服务端：`PUT .../config` 对锁定字段做二次校验，值与已存值不同则 403（`没有修改配置项「xxx」的权限`），并强制保留存储中的原值
+- 未声明 `permission` 的字段仍受 `plugin:<slug>:config` 整体保护
+
 ### 3.5 `config.json` 与运行时配置
 
 - 包内可带 `config.json` 作为默认配置。
