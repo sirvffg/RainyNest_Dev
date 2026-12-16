@@ -782,6 +782,8 @@ export interface PluginContext {
   logger: PluginLogger;
   emitEvent: (name: string, data: unknown) => void;
   events: PluginEventBus;   // 0.3.3 起：on / once / off
+  scheduler: PluginScheduler; // 0.3.6 起
+  emojis: PluginEmojiApi;     // 0.3.8 起：评论动态表情库
 }
 ```
 
@@ -799,6 +801,7 @@ export interface PluginContext {
 | `logger` | 前缀 `[Plugin:<slug>]` 的 `console` 封装 |
 | `emitEvent` | 发布事件（同步派发） |
 | `events` | 订阅事件：`on`（返回取消函数）、`once`（自动移除）、`off`；仅能清理本插件注册的监听 |
+| `emojis` | 评论动态表情库只读接口（0.3.8 起）：`listLibraries` / `listEmojis` / `resolve`，详见 4.11 |
 
 `pluginDb` 使用 `Proxy`，只有访问属性时才调用 `getPluginDb(slug)`。因此不使用数据库的插件不会生成空 `.db` 文件。
 
@@ -996,6 +999,57 @@ const g = globalThis as unknown as {
 确认是公开按钮、需要跳过校验时，设置环境变量 `EXT_SKIP_PERMISSION_CHECK=1`，此时只打警告不阻断构建。
 
 ---
+
+### 4.11 表情库
+
+评论里的动态表情（Lottie / GIF / WebP / PNG）由宿主的表情库统一管理，后台「内容 → 表情库」可新建库、上传单张或整包导入。插件通过 `ctx.emojis` 读取，无需直连数据库。
+
+```ts
+interface PluginEmojiItem {
+  name: string;        // 短代码，评论内容里写作 :name:
+  label: string;       // 中文名
+  char: string;        // 降级字符，可能为空串
+  kind: 'lottie' | 'image';
+  src: string;         // 站内绝对地址，可直接 img / lottie-web 加载
+  thumb?: string;      // 静态缩略图（Lottie 表情的面板预览）
+  libraryId: string;
+  libraryLabel: string;
+}
+
+interface PluginEmojiApi {
+  listLibraries(options?: { includeDisabled?: boolean }): Promise<PluginEmojiLibrary[]>;
+  listEmojis(options?: { includeDisabled?: boolean }): Promise<PluginEmojiItem[]>;
+  resolve(name: string): Promise<PluginEmojiItem | null>;
+}
+```
+
+使用示例：
+
+```ts
+export default (ctx: PluginContext) => ({
+  async onMount() {
+    const libs = await ctx.emojis.listLibraries();
+    ctx.logger.info('可用表情库', libs.map((lib) => `${lib.label}:${lib.emojis.length}`));
+
+    const doge = await ctx.emojis.resolve('tvgif-doge');
+    if (doge) ctx.logger.info('doge 表情地址', doge.src, doge.kind);
+
+    const all = await ctx.emojis.listEmojis();
+    ctx.logger.info('表情总数', all.length);
+  },
+});
+```
+
+约定：
+
+| 项 | 说明 |
+| --- | --- |
+| 只读 | 接口不提供增删改；管理表情请引导用户到后台「内容 → 表情库」，插件不要绕过去写库或写 `public/emoji-library` |
+| 默认过滤 | 不传 `includeDisabled` 时只返回启用中的库与表情，与前台表情面板一致；传 `{ includeDisabled: true }` 可拿到已关闭的条目 |
+| 已删除 | 删除的库与表情不在这份数据里，评论中对应短代码会退化为 `:name:` 文本，插件不要假设短代码永远可解析 |
+| 渲染 | `kind: 'lottie'` 用 `thumb` 做静态展示、`src` 交给 lottie-web 播放；`kind: 'image'` 直接 `<img src={src}>`，尺寸参考宿主 `.rn-emoji-image`（正文 3em） |
+| 前端 | 插件前端组件与宿主同源，可直接 `fetch('/api/emojis')` 拿到启用中的库列表（匿名可读，仅含公开字段） |
+| 插入短代码 | 想让评论显示表情，插入 `:短代码:` 即可，宿主渲染评论时会自动替换；不要直接插 `<img>` 绕过表情库 |
 
 ## 5. 生命周期钩子
 

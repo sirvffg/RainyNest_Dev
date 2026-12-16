@@ -64,6 +64,47 @@ export interface PluginEventBus {
   off: (name: string, handler?: (data: unknown) => void) => void;
 }
 
+// ═══════════════ 表情库（0.3.8 起支持） ═══════════════
+
+/** 单个评论动态表情 */
+export interface PluginEmojiItem {
+  /** 短代码，评论内容里写作 :name: */
+  name: string;
+  /** 中文显示名 */
+  label: string;
+  /** 动画加载失败时的降级字符，可能为空串 */
+  char: string;
+  /** lottie=Lottie JSON 动画；image=GIF / WebP / PNG 图片 */
+  kind: 'lottie' | 'image';
+  /** 站内绝对地址，可直接用于图片加载或交给 lottie-web */
+  src: string;
+  /** 静态缩略图（Lottie 表情的面板预览图），可能为空 */
+  thumb?: string;
+  /** 所属库标识与名称，便于按库分组 */
+  libraryId: string;
+  libraryLabel: string;
+}
+
+export interface PluginEmojiLibrary {
+  id: string;
+  label: string;
+  license?: string;
+  homepage?: string;
+  /** builtin=代码内置库，custom=后台自建库 */
+  source: 'builtin' | 'custom';
+  emojis: PluginEmojiItem[];
+}
+
+/** 只读表情库接口；任何插件都可调用，不涉及写操作 */
+export interface PluginEmojiApi {
+  /** 表情库列表；默认只含启用中的库与表情，includeDisabled 时包含已关闭的 */
+  listLibraries(options?: { includeDisabled?: boolean }): Promise<PluginEmojiLibrary[]>;
+  /** 拍平的全部表情，便于搜索、统计与批量展示 */
+  listEmojis(options?: { includeDisabled?: boolean }): Promise<PluginEmojiItem[]>;
+  /** 按短代码读取单个表情，不存在返回 null */
+  resolve(name: string): Promise<PluginEmojiItem | null>;
+}
+
 export interface PluginContext {
   db: HostPrismaClient;                   // 主库
   analytics: HostPrismaClient;            // 访问库
@@ -80,6 +121,8 @@ export interface PluginContext {
   events: PluginEventBus;
   /** 系统级定时任务（0.3.6 起支持）；插件卸载/重载时其注册的任务自动清理 */
   scheduler: PluginScheduler;
+  /** 评论动态表情库只读接口（0.3.8 起支持） */
+  emojis: PluginEmojiApi;
 }
 
 // ═══════════════ 系统级定时任务 ═══════════════
