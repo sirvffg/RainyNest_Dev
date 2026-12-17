@@ -784,6 +784,7 @@ export interface PluginContext {
   events: PluginEventBus;   // 0.3.3 起：on / once / off
   scheduler: PluginScheduler; // 0.3.6 起
   emojis: PluginEmojiApi;     // 0.3.8 起：评论动态表情库
+  ip: PluginIpApi;            // 0.4.0 起：IP 归属地（本地离线库）
 }
 ```
 
@@ -1051,8 +1052,52 @@ export default (ctx: PluginContext) => ({
 | 前端 | 插件前端组件与宿主同源，可直接 `fetch('/api/emojis')` 拿到启用中的库列表（匿名可读，仅含公开字段） |
 | 插入短代码 | 想让评论显示表情，插入 `:短代码:` 即可，宿主渲染评论时会自动替换；不要直接插 `<img>` 绕过表情库 |
 
-## 5. 生命周期钩子
+### 4.12 IP 归属地
 
+后台所有 IP 属地展示（友链申请、评论属地、访问统计、登录设备）都来自宿主统一的离线库 `ip2region`。插件通过 `ctx.ip` 读取，不需要自己装 GeoIP 库或调用第三方接口。
+
+```ts
+interface PluginIpLocation {
+  ip: string;
+  country: string | null;   // 中国
+  region: string | null;    // 江苏省
+  city: string | null;      // 南京市
+  isp: string | null;       // 运营商，可能为空
+  location: string | null;  // 中国 江苏省 南京市 · 电信
+  internal: boolean;        // 内网 / 回环 / 保留地址
+}
+
+interface PluginIpApi {
+  lookup(ip: string): Promise<PluginIpLocation>;
+  lookupMany(ips: string[]): Promise<PluginIpLocation[]>;  // 自动去重，最多 50 个
+}
+```
+
+使用示例：
+
+```ts
+export default (ctx: PluginContext) => ({
+  async onMount() {
+    const hit = await ctx.ip.lookup('114.114.114.114');
+    ctx.logger.info('归属地', hit.location); // 中国 江苏省 南京市
+
+    const list = await ctx.ip.lookupMany(['8.8.8.8', '10.0.0.1']);
+    // 10.0.0.1 => { internal: true, location: '内网地址' }
+  },
+});
+```
+
+约定：
+
+| 项 | 说明 |
+| --- | --- |
+| 只读 | 只能查询，不能改宿主数据；宿主办了进程内缓存，重复查询开销很低 |
+| 不抛错 | 非法 IP、内网地址、库中无记录都返回空结果（`location` 为 null 或「内网地址」），插件不必 try/catch |
+| 内网 | `internal: true` 时不要当初地理信息展示，按「内网地址」处理 |
+| 前端 | 插件前端可 `fetch('/api/geo/ip?ip=…')`，批量用 `?ips=a,b,c`；该接口需要登录后台，匿名不可用 |
+| 隐私 | 归属地属于访客信息，只用于后台/管理场景，不要输出到匿名可读的公开页面 |
+
+## 5. 生命周期钩子
 本章只列 `ExtensionHandlers` 中真实存在的生命周期函数。其余扩展点见第 6 章。
 
 ### 5.1 生命周期总表

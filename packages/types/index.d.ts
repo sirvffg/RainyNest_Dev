@@ -87,6 +87,25 @@ export interface PluginEmojiApi {
     /** 按短代码读取单个表情，不存在返回 null */
     resolve(name: string): Promise<PluginEmojiItem | null>;
 }
+/** 单个 IP 的归属地结果；查不到时除 internal 外均为 null，不会抛错 */
+export interface PluginIpLocation {
+    ip: string;
+    country: string | null;
+    region: string | null;
+    city: string | null;
+    isp: string | null;
+    /** 拼好的展示文本，如「中国 江苏省 南京市 · 电信」；内网地址为「内网地址」 */
+    location: string | null;
+    /** 内网 / 回环 / 保留地址 */
+    internal: boolean;
+}
+/** 只读 IP 归属地接口；任何插件都可调用，不涉及写操作 */
+export interface PluginIpApi {
+    /** 查询单个 IP；非法输入返回空结果，不抛错 */
+    lookup(ip: string): Promise<PluginIpLocation>;
+    /** 批量查询（自动去重，单次最多 50 个） */
+    lookupMany(ips: string[]): Promise<PluginIpLocation[]>;
+}
 export interface PluginContext {
     db: HostPrismaClient;
     analytics: HostPrismaClient;
@@ -105,6 +124,8 @@ export interface PluginContext {
     scheduler: PluginScheduler;
     /** 评论动态表情库只读接口（0.3.8 起支持） */
     emojis: PluginEmojiApi;
+    /** IP 归属地只读接口（0.4.0 起支持，宿主本地离线库） */
+    ip: PluginIpApi;
 }
 export type SchedulerTaskStatus = 'ok' | 'error';
 /** 定时任务只读快照（list() 返回） */
