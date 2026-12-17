@@ -114,9 +114,16 @@ export default function announcementBarPlugin(ctx: PluginContext): ExtensionHand
       name: 'announcement-bar',
       async send(notification) {
         const to = Array.isArray(notification.to) ? notification.to.join(', ') : notification.to;
-        ctx.logger.info(
-          `[公告栏] 示例通知器接管 ${notification.scene || 'default'} → ${to}：${notification.subject}`
-        );
+        if (notification.channel === 'sms') {
+          // 短信通道：template + vars（verify: {code} / notice: {name,url}）
+          ctx.logger.info(
+            `[公告栏] 示例通知器接管短信 ${notification.scene || 'default'} → ${to}：${notification.template}`
+          );
+        } else {
+          ctx.logger.info(
+            `[公告栏] 示例通知器接管 ${notification.scene || 'default'} → ${to}：${notification.subject}`
+          );
+        }
         // 示例实现只记录日志，实际项目中可在此对接钉钉 / 飞书 / Webhook
         return { ok: true, messageId: `announcement-${Date.now()}` };
       },

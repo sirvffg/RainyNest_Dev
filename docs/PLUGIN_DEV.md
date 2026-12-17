@@ -45,7 +45,7 @@ export default function createPlugin(ctx: PluginContext): ExtensionHandlers {
 | 后台 UI | 仪表盘卡片、快捷入口、列表字段、行操作、详情 Tab、自定义后台页面 | `dashboardWidget`、`postListItemField`、`customAdminRoutes` 等 |
 | 数据持久化 | 宿主主库、访问统计库、插件独立 SQLite、插件 JSON 存储 | `ctx.db`、`ctx.analytics`、`ctx.pluginDb`、`ctx.pluginJson` |
 | API | 自定义 REST 路由、对部分核心 API 做前置中间件 | `customApi`、`apiMiddleware` |
-| 数据源替换 | 搜索提供者、附件存储、邮件通知器 | `searchProvider`、`attachmentStorage`、`notifier` |
+| 数据源替换 | 搜索提供者、附件存储、邮件/短信通知器 | `searchProvider`、`attachmentStorage`、`notifier` |
 | 主题模板 | 声明并提供可被主题覆盖的 TSX 模板 | `providesTemplates` |
 
 ### 1.3 插件不能做什么
@@ -785,6 +785,7 @@ export interface PluginContext {
   scheduler: PluginScheduler; // 0.3.6 起
   emojis: PluginEmojiApi;     // 0.3.8 起：评论动态表情库
   ip: PluginIpApi;            // 0.4.0 起：IP 归属地（本地离线库）
+  captcha: PluginCaptchaApi;  // 0.6.0 起：全站通用人机验证（登记场景 / 签发 / 校验）
 }
 ```
 
@@ -823,7 +824,7 @@ export interface PluginContext {
 | 组件渲染失败 | 渲染辅助函数捕获，记录日志，返回空字符串或跳过该块 |
 | 安装过程失败 | 删除新目录、恢复备份、重新加载 |
 | JSON 文件损坏 | `get()` 返回 `{}`；`set()` 按空对象合并后覆盖 |
-| 邮件 notifier 失败 | 回退 SMTP |
+| 通知 notifier 失败 | 回退内置邮件 / 短信通道 |
 
 “失败隔离”只保证异常不向外扩散，不保证副作用被撤销。插件写了一半的数据、发出的请求、执行的 SQL 都不会自动回滚。
 
@@ -1096,6 +1097,65 @@ export default (ctx: PluginContext) => ({
 | 内网 | `internal: true` 时不要当初地理信息展示，按「内网地址」处理 |
 | 前端 | 插件前端可 `fetch('/api/geo/ip?ip=…')`，批量用 `?ips=a,b,c`；该接口需要登录后台，匿名不可用 |
 | 隐私 | 归属地属于访客信息，只用于后台/管理场景，不要输出到匿名可读的公开页面 |
+
+### 4.13 通用人机验证
+
+宿主提供全站统一的人机验证（图形字符 / 算术 / Cloudflare Turnstile），配置在后台「设置 → 安全验证」。插件通过 `ctx.captcha` 复用，不要自己维护验证码逻辑。
+
+```ts
+interface PluginCaptchaSceneMeta {
+  id: string;           // 建议 `<插件slug>.<名称>`
+  label: string;
+  description?: string;
+}
+
+type PluginCaptchaIssueResult =
+  | { enabled: false }
+  | { enabled: true; type: 'TURNSTILE'; siteKey: string }
+  | { enabled: true; type: 'ALPHANUMERIC' | 'ARITHMETIC'; svg: string; token: string };
+
+interface PluginCaptchaApi {
+  registerScene(meta: PluginCaptchaSceneMeta): void;
+  issue(scene: string): Promise<PluginCaptchaIssueResult>;
+  verify(options: {
+    scene: string;
+    token?: string | null;           // 图形验证码签名，取自 Cookie rn_captcha
+    input?: string | null;           // 用户填写内容
+    turnstileToken?: string | null;
+    ip?: string;
+  }): Promise<string | null>;        // 通过返回 null
+}
+```
+
+使用示例：
+
+```ts
+export default (ctx: PluginContext) => {
+  ctx.captcha.registerScene({ id: 'my-plugin.feedback', label: '留言反馈' });
+
+  return {
+    async onRequest(req: Request) {
+      const issued = await ctx.captcha.issue('my-plugin.feedback');
+      // enabled=false 说明总开关或场景未启用，直接放行
+      if (issued.enabled && issued.type !== 'TURNSTILE') {
+        // 把 issued.svg 返回给前端展示，token 建议写入 httpOnly Cookie
+      }
+
+      const error = await ctx.captcha.verify({ scene: 'my-plugin.feedback', input: '用户输入' });
+      if (error) return new Response(error, { status: 400 });
+    },
+  };
+};
+```
+
+约定：
+
+| 项 | 说明 |
+| --- | --- |
+| 场景登记 | **使用前必须登记**；未登记的 scene 调 `issue` 或 `verify` 会被直接拒绝（签发返回 `reason: 'unregistered'`，校验返回错误文案） |
+| 开关 | 插件场景只受「安全验证」总开关约束，没有单独开关；需要更细控制请自行在插件配置里加 |
+| 前端组件 | 可参考宿主 `components/shared/CaptchaField.tsx`，请求 `/api/captcha?scene=<你的场景>` 获取图形或 Site Key |
+| 校验 | 必须服务端调用 `ctx.captcha.verify`，不要只在插件前端做判断 |
 
 ## 5. 生命周期钩子
 本章只列 `ExtensionHandlers` 中真实存在的生命周期函数。其余扩展点见第 6 章。
@@ -2132,14 +2192,25 @@ attachmentStorage: {
 ```ts
 notifier?: PluginNotifier;
 
-interface PluginNotification {
-  to: string | string[];
-  subject: string;
-  html?: string;
-  text?: string;
-  replyTo?: string;
-  scene?: string;
-}
+// 宿主 0.5.0 起通知器同时覆盖邮件与短信两个通道
+type PluginNotification =
+  | {
+      channel?: 'mail';
+      to: string | string[];
+      subject: string;
+      html?: string;
+      text?: string;
+      replyTo?: string;
+      scene?: string;
+    }
+  | {
+      channel: 'sms';
+      to: string | string[];
+      template: 'verify' | 'notice';
+      vars: Record<string, string>;
+      text?: string;
+      scene?: string;
+    };
 
 interface PluginNotifier {
   name: string;
@@ -2147,29 +2218,31 @@ interface PluginNotifier {
 }
 ```
 
-宿主：`lib/mailer.ts` 的 `sendMail`。
+宿主：`lib/notify`（统一通知层）→ 邮件走 `lib/mailer.ts` 的 `sendMail`，短信走 `lib/sms.ts` 的 `sendSms`。
 
 行为：
 
-1. `getPluginNotifier()` 取第一个插件的 notifier。
-2. 调用 `send(message)`。
-3. 返回 `{ ok: true }` 时结束。
-4. 返回 `{ ok: false }`、抛错或没有 notifier 时回退站点 SMTP。
+1. 所有业务通知（验证码、评论审核、回复、友链申请）都经统一通知层分发。
+2. 邮件与短信都会先调用 `getPluginNotifier()` 取第一个插件的 notifier。
+3. 调用 `send(message)`，按 `channel` 区分通道：缺省为 `mail`，短信为 `sms` + `template` / `vars`。
+4. 返回 `{ ok: true }` 时结束；返回 `{ ok: false }`、抛错或没有 notifier 时回退内置通道（SMTP / 阿里云 / 腾讯云 / 通用 API）。
 
 执行顺序：只取第一个 notifier；第一个失败不会尝试第二个 notifier。
 
-失败：记录错误并回退 SMTP；SMTP 也失败时返回错误。
+失败：记录错误并回退内置通道；内置通道也失败时返回错误。
 
-场景值：类型注释列出 `comment-approve`、`comment-pending`、`email-code`、`password-reset`、`test`，但当前宿主内置邮件调用没有传 `scene`，实际值为 `undefined`。插件应处理缺省场景。
+场景值：`scene` 取值 `code`、`comment-approved`、`comment-reply`、`new-comment`、`link-application`、`test`；`lib/notify` 之外的其他调用方（如友链联系方式验证码）传 `link-application-code`。插件应处理缺省场景。
+
+短信模板变量：`verify` 模板固定一个变量 `{ code }`；`notice` 模板固定两个变量 `{ name, url }`，与站点设置中的短信模板约定一致。
 
 示例：
 
 ```ts
 notifier: {
-  name: 'webhook-mail',
+  name: 'sms-gateway',
   async send(message) {
     try {
-      const res = await fetch('https://mail.example.com/send', {
+      const res = await fetch('https://gateway.example.com/send', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(message),

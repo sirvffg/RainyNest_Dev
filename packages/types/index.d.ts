@@ -126,6 +126,48 @@ export interface PluginContext {
     emojis: PluginEmojiApi;
     /** IP 归属地只读接口（0.4.0 起支持，宿主本地离线库） */
     ip: PluginIpApi;
+    /** 全站通用人机验证（0.6.0 起支持）：登记场景并复用站点「安全验证」配置 */
+    captcha: PluginCaptchaApi;
+}
+/** 插件登记的人机验证场景 */
+export interface PluginCaptchaSceneMeta {
+    /** 场景 ID，建议 `<插件slug>.<名称>`，避免与内置场景冲突 */
+    id: string;
+    label: string;
+    description?: string;
+}
+/** 签发结果：enabled=false 表示总开关或场景未启用，前端可跳过验证 */
+export type PluginCaptchaIssueResult = {
+    enabled: false;
+} | {
+    enabled: true;
+    type: 'TURNSTILE';
+    siteKey: string;
+} | {
+    enabled: true;
+    type: 'ALPHANUMERIC' | 'ARITHMETIC';
+    svg: string;
+    token: string;
+};
+export interface PluginCaptchaVerifyOptions {
+    /** 登记过的场景 ID */
+    scene: string;
+    /** 图形验证码签名 token，通常取自 Cookie rn_captcha */
+    token?: string | null;
+    /** 用户填写的图形验证码 */
+    input?: string | null;
+    /** Turnstile 回调 token */
+    turnstileToken?: string | null;
+    /** 客户端 IP，用于 Turnstile 校验 */
+    ip?: string;
+}
+export interface PluginCaptchaApi {
+    /** 启动时登记场景，登记后可在「安全验证」页看到 */
+    registerScene: (meta: PluginCaptchaSceneMeta) => void;
+    /** 为场景签发验证码（图形 SVG 或 Turnstile Site Key） */
+    issue: (scene: string) => Promise<PluginCaptchaIssueResult>;
+    /** 校验验证码：通过返回 null，失败返回错误文案 */
+    verify: (options: PluginCaptchaVerifyOptions) => Promise<string | null>;
 }
 export type SchedulerTaskStatus = 'ok' | 'error';
 /** 定时任务只读快照（list() 返回） */
@@ -266,15 +308,25 @@ export interface AttachmentStorageProvider {
     upload: (input: AttachmentUploadInput) => Promise<AttachmentStorageResult>;
     delete?: (urlOrId: string) => Promise<boolean>;
 }
-export interface PluginNotification {
+export type PluginNotification = {
+    channel?: 'mail';
     to: string | string[];
     subject: string;
     html?: string;
     text?: string;
     replyTo?: string;
-    /** 业务场景：comment-approve / comment-pending / email-code / password-reset / test */
+    /** 业务场景：code / comment-approved / comment-reply / new-comment / link-application / test */
     scene?: string;
-}
+} | {
+    channel: 'sms';
+    to: string | string[];
+    /** 短信模板：verify 验证码模板 | notice 通知模板 */
+    template: 'verify' | 'notice';
+    /** 模板变量：verify 为 { code }；notice 为 { name, url } */
+    vars: Record<string, string>;
+    text?: string;
+    scene?: string;
+};
 export interface PluginNotifier {
     name: string;
     send: (message: PluginNotification) => Promise<{
