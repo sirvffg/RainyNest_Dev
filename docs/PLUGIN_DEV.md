@@ -786,6 +786,7 @@ export interface PluginContext {
   emojis: PluginEmojiApi;     // 0.3.8 起：评论动态表情库
   ip: PluginIpApi;            // 0.4.0 起：IP 归属地（本地离线库）
   captcha: PluginCaptchaApi;  // 0.6.0 起：全站通用人机验证（登记场景 / 签发 / 校验）
+  notify: PluginNotifyApi;    // 0.7.0 起：统一通知（登记自己的邮件模板 / 走统一接口发通知）
 }
 ```
 
@@ -804,6 +805,7 @@ export interface PluginContext {
 | `emitEvent` | 发布事件（同步派发） |
 | `events` | 订阅事件：`on`（返回取消函数）、`once`（自动移除）、`off`；仅能清理本插件注册的监听 |
 | `emojis` | 评论动态表情库只读接口（0.3.8 起）：`listLibraries` / `listEmojis` / `resolve`，详见 4.11 |
+| `notify` | 统一通知（0.7.0 起）：`registerTemplate` 登记邮件模板、`send` 走统一接口发送并落通知记录，详见 4.14 |
 
 `pluginDb` 使用 `Proxy`，只有访问属性时才调用 `getPluginDb(slug)`。因此不使用数据库的插件不会生成空 `.db` 文件。
 
@@ -1156,6 +1158,68 @@ export default (ctx: PluginContext) => {
 | 开关 | 插件场景只受「安全验证」总开关约束，没有单独开关；需要更细控制请自行在插件配置里加 |
 | 前端组件 | 可参考宿主 `components/shared/CaptchaField.tsx`，请求 `/api/captcha?scene=<你的场景>` 获取图形或 Site Key |
 | 校验 | 必须服务端调用 `ctx.captcha.verify`，不要只在插件前端做判断 |
+
+### 4.14 统一通知（自定义邮件模板）
+
+插件可以登记自己的通知模板并通过统一接口发信，模板会自动出现在后台「工具 → 通知记录 → 邮件模板」里，站长可编辑主题 / HTML、预览效果、还原默认。
+
+```ts
+interface PluginNotifyTemplateMeta {
+  scene: string;                     // 场景 ID，建议 `<插件slug>.<名称>`
+  label: string;                     // 后台展示的中文名
+  subject: string;                   // 默认主题，变量写 {{name}}
+  html: string;                      // 默认 HTML 正文
+  vars?: Record<string, string>;     // 变量名 → 中文说明，后台会展示
+}
+
+interface PluginNotifyApi {
+  registerTemplate(meta: PluginNotifyTemplateMeta): void;
+  send(options: {
+    scene: string;
+    vars?: Record<string, string>;   // siteName / siteUrl 由宿主自动注入
+    email?: string | null;
+    phone?: string | null;
+  }): Promise<{
+    mail?: { ok: boolean; error?: string };
+    sms?: { ok: boolean; error?: string };
+  }>;
+}
+```
+
+使用示例：
+
+```ts
+export default (ctx: PluginContext) => {
+  ctx.notify.registerTemplate({
+    scene: 'my-plugin.order-paid',
+    label: '订单支付成功',
+    subject: '【{{siteName}}】订单 {{orderNo}} 支付成功',
+    html: '<p>你的订单 <strong>{{orderNo}}</strong> 已支付 {{amount}} 元。</p><p><a href="{{url}}">查看订单</a></p>',
+    vars: { orderNo: '订单号', amount: '支付金额', url: '订单详情链接' },
+  });
+
+  return {
+    async afterSavePost(post: { title: string }) {
+      await ctx.notify.send({
+        scene: 'my-plugin.order-paid',
+        email: 'buyer@example.com',
+        vars: { orderNo: 'RN202612180001', amount: '99.00', url: 'https://example.com/orders/1' },
+      });
+    },
+  };
+};
+```
+
+约定：
+
+| 项 | 说明 |
+| --- | --- |
+| 登记时机 | 在插件工厂函数（模块加载）里同步登记，宿主启动时会 boot 插件；后台模板列表会确保插件已加载后再读取注册表 |
+| 场景冲突 | 与内置场景（`code`、`comment-reply` 等）同名时内置优先，插件模板不会覆盖系统模板 |
+| 变量说明 | `vars` 的中文说明会显示在后台模板页；`siteName` / `siteUrl` 自动注入，无需声明 |
+| 记录 | 发送的邮件全部写入「通知记录」，成功与失败都记录，插件无需自行落库 |
+| 短信 | 短信模板须在服务商控制台审核，插件通知固定使用通知模板（变量 `name`、`url`，缺省取 `vars.name` / `vars.url`）；短信总开关或通道关闭时自动跳过 |
+| 编辑 | 站长在后台保存的修改存入数据库覆盖，重置后回到插件登记的默认模板 |
 
 ## 5. 生命周期钩子
 本章只列 `ExtensionHandlers` 中真实存在的生命周期函数。其余扩展点见第 6 章。

@@ -148,6 +148,8 @@ export interface PluginContext {
   ip: PluginIpApi;
   /** 全站通用人机验证（0.6.0 起支持）：登记场景并复用站点「安全验证」配置 */
   captcha: PluginCaptchaApi;
+  /** 统一通知（0.7.0 起支持）：登记自己的邮件模板并通过统一接口发通知 */
+  notify: PluginNotifyApi;
 }
 
 // ═══════════════ 通用人机验证 ═══════════════
@@ -186,6 +188,45 @@ export interface PluginCaptchaApi {
   issue: (scene: string) => Promise<PluginCaptchaIssueResult>;
   /** 校验验证码：通过返回 null，失败返回错误文案 */
   verify: (options: PluginCaptchaVerifyOptions) => Promise<string | null>;
+}
+
+// ═══════════════ 统一通知（0.7.0 起支持） ═══════════════
+
+/** 插件登记的自定义通知模板：会出现在后台「通知记录 → 邮件模板」并可被编辑 */
+export interface PluginNotifyTemplateMeta {
+  /** 场景 ID，建议 `<插件slug>.<名称>`，避免与内置场景冲突 */
+  scene: string;
+  /** 后台展示的中文名 */
+  label: string;
+  /** 默认邮件主题，变量写成 {{name}} */
+  subject: string;
+  /** 默认邮件正文 HTML */
+  html: string;
+  /** 变量名 → 中文说明；siteName / siteUrl 由宿主自动注入，无需声明 */
+  vars?: Record<string, string>;
+}
+
+export interface PluginNotifySendOptions {
+  /** 已登记模板的场景 ID */
+  scene: string;
+  /** 模板变量；siteName / siteUrl 自动注入 */
+  vars?: Record<string, string>;
+  /** 收件邮箱 */
+  email?: string | null;
+  /** 收件手机号；短信受服务商模板限制，固定用通知模板（变量 name / url） */
+  phone?: string | null;
+}
+
+export interface PluginNotifyResult {
+  mail?: { ok: boolean; error?: string };
+  sms?: { ok: boolean; error?: string };
+}
+
+export interface PluginNotifyApi {
+  /** 启动时登记模板，登记后在后台通知记录里可见、可编辑、可预览 */
+  registerTemplate: (meta: PluginNotifyTemplateMeta) => void;
+  /** 走统一通知接口发送：邮件自动写入通知记录（成功与失败都记） */
+  send: (options: PluginNotifySendOptions) => Promise<PluginNotifyResult>;
 }
 
 // ═══════════════ 系统级定时任务 ═══════════════
