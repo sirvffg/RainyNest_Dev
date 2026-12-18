@@ -77,6 +77,31 @@ interface SchedulerRegisterOptions {
 - 执行状态（执行次数、失败次数、耗时、最近错误、下次执行时间）由宿主采集，可在后台「系统 → 定时任务」（`/console/system/scheduler`）查看
 - 系统内置任务来源为 `system`，例如定时发布（20 秒）、访问统计聚合（60 秒）、WAL 合并（30 分钟）
 
+## 后台侧栏嵌套菜单（v0.8.0）
+
+后台侧栏分组里的嵌套折叠项（二级按钮，如内置「更多」）向插件开放：既能把菜单塞进已有嵌套项，也能自建嵌套项。
+
+```ts
+customAdminRoutes: [
+  // 1. 塞进已有嵌套项「更多」（系统分组）
+  { path: 'my-logs', title: '我的日志', group: '系统', parent: '更多', component: () => import('./admin.js') },
+
+  // 2. 自建嵌套项，按钮名「运维工具」，归入「工具」分组
+  {
+    title: '运维工具',
+    group: '工具',
+    children: [
+      { path: 'sync', title: '同步数据', component: () => import('./admin.js') },
+      { path: 'check', title: '健康检查', component: () => import('./admin.js') },
+    ],
+  },
+],
+```
+
+- `parent` 指定的嵌套项不存在时，宿主按该标题在目标分组内新建
+- `AdminNestedNavDef` 只支持一层子菜单，子项必须是带 `path` 的 `AdminRouteDef`
+- 菜单只是入口，按钮触发的写操作仍须在插件自己的服务端接口校验权限
+
 ## 主题开发（v0.3.2：Halo 级系统模板）
 
 主题在 `templates/` 下按页面放置 TSX 即可覆盖系统布局：

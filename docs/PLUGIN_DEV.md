@@ -3220,15 +3220,23 @@ userDetailTab: [
 类型：
 
 ```ts
-customAdminRoutes?: AdminRouteDef[];
+customAdminRoutes?: (AdminRouteDef | AdminNestedNavDef)[];
 
 interface AdminRouteDef {
   path: string;
   title: string;
   icon?: string;
   group?: string;
+  parent?: string;
   hideSidebar?: boolean;
   component: () => Promise<{ default: ComponentType }>;
+}
+
+// 自建侧栏嵌套折叠项（二级按钮），自身不挂页面
+interface AdminNestedNavDef {
+  title: string;
+  group?: string;
+  children: AdminRouteDef[];
 }
 ```
 
@@ -3249,6 +3257,13 @@ interface AdminRouteDef {
   - 与内置分组同名时并入该分组：`总览`、`内容`、`站点`、`系统`、`工具`。
   - 提供了其他 `group` 时新建同名分组。
   - 未提供 `group` 时进入“插件”分组。
+- 嵌套折叠项（二级按钮，如系统分组里的「更多」）：
+  - `parent: '更多'` 把该菜单塞进同名嵌套项，展开后作为缩进子项显示。
+  - 同名嵌套项不存在时，宿主在目标分组里按 `parent` 标题新建一个（如 `parent: '我的工具'`）。
+  - 不写 `group` 时先在整个侧栏里找同名嵌套项，找不到才进“插件”分组。
+  - 想自建嵌套项并一次塞多个入口，用 `AdminNestedNavDef`：`{ title, group, children: AdminRouteDef[] }`，同名的会被合并。
+  - 嵌套只支持一层：`children` 里的条目必须带 `path`，不能再套 `children`。
+  - 嵌套项不再显示拼图图标以外的自定义图标，`icon` 不生效。
 - 导航图标固定为 Puzzle，`icon` 不生效。
 - `hideSidebar` 被解析但不生效，侧栏仍显示。
 - 后台布局只校验登录，没有路由级权限；页面内的敏感操作需自行鉴权。
@@ -3268,6 +3283,23 @@ customAdminRoutes: [
     title: '阅读设置说明',
     group: '工具',
     component: () => import('./admin.js'),
+  },
+  // 塞进系统分组已有的「更多」嵌套项
+  {
+    path: 'reading-logs',
+    title: '阅读日志',
+    group: '系统',
+    parent: '更多',
+    component: () => import('./admin.js'),
+  },
+  // 自建嵌套项「阅读工具」，归入工具分组
+  {
+    title: '阅读工具',
+    group: '工具',
+    children: [
+      { path: 'export', title: '导出阅读数据', component: () => import('./admin.js') },
+      { path: 'clean', title: '清理阅读记录', component: () => import('./admin.js') },
+    ],
   },
 ],
 ```
@@ -3836,6 +3868,7 @@ apiMiddleware: [
 - 菜单项标题使用 `title`。
 - 地址使用 `/console/plugin-ext/<slug>/<path>`。
 - 分组规则见 6.14.1。
+- 支持塞进侧栏嵌套折叠项（`parent`）或自建嵌套项（`AdminNestedNavDef`），只支持一层子菜单。
 - 图标固定 Puzzle。
 - `hideSidebar` 不生效。
 - 无权限过滤。

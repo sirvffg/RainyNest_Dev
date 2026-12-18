@@ -333,9 +333,19 @@ export interface AdminRouteDef {
   path: string;
   title: string;
   icon?: string;
+  // 归入的侧栏分组（总览/内容/站点/系统/工具，或自定义分组名）；缺省进「插件」组
   group?: string;
+  // 收进侧栏某个嵌套折叠项（二级按钮，如内置的「更多」）；该项不存在时按此标题新建一个
+  parent?: string;
   hideSidebar?: boolean;
   component: () => Promise<{ default: ComponentType }>;
+}
+
+// 插件自建的侧栏嵌套折叠项（二级按钮），自身不挂页面地址，children 只支持一层菜单项
+export interface AdminNestedNavDef {
+  title: string;
+  group?: string;
+  children: AdminRouteDef[];
 }
 
 export interface FrontendRouteDef {
@@ -569,7 +579,7 @@ export interface ExtensionHandlers {
   commentEditorReplace?: () => ComponentType | null;
   commentListItemContentReplace?: () => ComponentType | null;
   commentSubjectRef?: () => CommentSubjectRefDef[];
-  customAdminRoutes?: AdminRouteDef[];
+  customAdminRoutes?: (AdminRouteDef | AdminNestedNavDef)[];
   customFrontendRoutes?: FrontendRouteDef[];
 
   // 自定义 REST API

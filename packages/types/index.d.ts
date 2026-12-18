@@ -303,10 +303,16 @@ export interface AdminRouteDef {
     title: string;
     icon?: string;
     group?: string;
+    parent?: string;
     hideSidebar?: boolean;
     component: () => Promise<{
         default: ComponentType;
     }>;
+}
+export interface AdminNestedNavDef {
+    title: string;
+    group?: string;
+    children: AdminRouteDef[];
 }
 export interface FrontendRouteDef {
     path: string;
@@ -516,7 +522,7 @@ export interface ExtensionHandlers {
     commentEditorReplace?: () => ComponentType | null;
     commentListItemContentReplace?: () => ComponentType | null;
     commentSubjectRef?: () => CommentSubjectRefDef[];
-    customAdminRoutes?: AdminRouteDef[];
+    customAdminRoutes?: (AdminRouteDef | AdminNestedNavDef)[];
     customFrontendRoutes?: FrontendRouteDef[];
     customApi?: CustomApiRouteDef[];
 }
