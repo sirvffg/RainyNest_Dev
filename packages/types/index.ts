@@ -150,6 +150,8 @@ export interface PluginContext {
   captcha: PluginCaptchaApi;
   /** 统一通知（0.7.0 起支持）：登记自己的邮件模板并通过统一接口发通知 */
   notify: PluginNotifyApi;
+  /** 页面小组件（0.9.0 起支持）：注册 <rn-*> 标签，供自定义 HTML 页面与主题模板使用 */
+  pageWidgets: PluginPageWidgetApi;
 }
 
 // ═══════════════ 通用人机验证 ═══════════════
@@ -227,6 +229,34 @@ export interface PluginNotifyApi {
   registerTemplate: (meta: PluginNotifyTemplateMeta) => void;
   /** 走统一通知接口发送：邮件自动写入通知记录（成功与失败都记） */
   send: (options: PluginNotifySendOptions) => Promise<PluginNotifyResult>;
+}
+
+// ═══════════════ 页面小组件（0.9.0 起支持） ═══════════════
+
+/** 小组件文档示例 */
+export interface PluginPageWidgetExample {
+  /** 示例占位标签，如 <rn-demo-posts limit="3" /> */
+  usage: string;
+  /** 该示例的说明 */
+  note: string;
+}
+
+export interface PluginPageWidgetDef {
+  /** 占位标签，必须以 rn- 开头，建议用 rn-<插件slug>-<名称> 避免冲突 */
+  tag: string;
+  /** 组件名，显示在页面编辑器的组件文档里 */
+  name: string;
+  /** 一句话说明 */
+  description: string;
+  /** 文档示例 */
+  examples?: PluginPageWidgetExample[];
+  /** 返回 HTML 字符串；attrs 是解析后的标签属性，全部为字符串 */
+  render: (attrs: Record<string, string>) => Promise<string> | string;
+}
+
+export interface PluginPageWidgetApi {
+  /** 插件启动时注册；与内置组件同名时以内置为准，插件之间也不能互相覆盖 */
+  register: (def: PluginPageWidgetDef) => void;
 }
 
 // ═══════════════ 系统级定时任务 ═══════════════

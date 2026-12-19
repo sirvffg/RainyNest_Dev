@@ -9,8 +9,8 @@
     "pack": "ext build . -o dist && ext pack dist"
   },
   "devDependencies": {
-    "@rainynest/ext": "^0.1.0",
-    "@rainynest/plugin-types": "^0.3.2",
+    "@rainynest/ext": "^0.1.4",
+    "@rainynest/plugin-types": "^0.9.0",
     "typescript": "^5.8.0"
   }
 }

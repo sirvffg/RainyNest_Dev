@@ -1,6 +1,6 @@
 # RainyNest 插件开发文档
 
-适用版本：宿主插件 SPI `@rainynest/plugin-types@0.3.2`，扩展 CLI `@rainynest/ext@0.1.1`，脚手架 `create-rainynest-ext@0.1.1`。
+适用版本：宿主插件 SPI `@rainynest/plugin-types@0.9.0`，扩展 CLI `@rainynest/ext@0.1.4`，脚手架 `create-rainynest-ext@0.1.3`。
 
 本文档以当前仓库代码为准，描述安装态插件（`scripts/plugins/<slug>/`）的清单、运行模型、生命周期、48 个扩展点、数据存储、API、后台 UI、模板、邮件与调试方式。所有类型名、字段名和函数签名均取自 `packages/types/index.ts` 与宿主实现。
 
@@ -159,8 +159,8 @@ my-plugin/
 ```json
 {
   "devDependencies": {
-    "@rainynest/ext": "^0.1.0",
-    "@rainynest/plugin-types": "^0.3.2",
+    "@rainynest/ext": "^0.1.4",
+    "@rainynest/plugin-types": "^0.9.0",
     "@types/react": "^19.1.0",
     "typescript": "^5.8.0"
   }
@@ -714,7 +714,7 @@ CLI 校验（`tools/ext-cli/lib/validate.js`）：
 | `requiresCore` | 存在时校验当前核心版本，不满足拒绝安装 |
 | `native` | 目标已装插件为 `native: true` 时拒绝上传覆盖 |
 
-`specVersion` 是清单（manifest）格式版本，不是插件 SPI 或 `@rainynest/plugin-types` 的版本。脚手架、CLI 与示例统一写 `"1.0"`；当前 SPI 类型包版本 `0.3.2` 与它无关。
+`specVersion` 是清单（manifest）格式版本，不是插件 SPI 或 `@rainynest/plugin-types` 的版本。脚手架、CLI 与示例统一写 `"1.0"`；当前 SPI 类型包版本 `0.9.0` 与它无关。
 
 `requiresCore` 与 `native` 均已参与安装与加载流程，详见 4.7 与 4.6。
 
@@ -1156,8 +1156,9 @@ export default (ctx: PluginContext) => {
 | --- | --- |
 | 场景登记 | **使用前必须登记**；未登记的 scene 调 `issue` 或 `verify` 会被直接拒绝（签发返回 `reason: 'unregistered'`，校验返回错误文案） |
 | 开关 | 插件场景只受「安全验证」总开关约束，没有单独开关；需要更细控制请自行在插件配置里加 |
-| 前端组件 | 可参考宿主 `components/shared/CaptchaField.tsx`，请求 `/api/captcha?scene=<你的场景>` 获取图形或 Site Key |
+| 前端组件 | **必须复用**宿主 `components/shared/CaptchaField.tsx`（传入 `scene`，可选 `endpoint`），不允许插件自带一套验证码渲染；该组件已处理图形字符 / 算术 / Turnstile、回调重建与失败刷新 |
 | 校验 | 必须服务端调用 `ctx.captcha.verify`，不要只在插件前端做判断 |
+| 新增验证方式 | 宿主只维护一份实现：底层 `lib/comment/captcha.ts`、场景分支 `lib/captcha/index.ts`、渲染 `CaptchaField.tsx`。插件不要自行扩展类型，等宿主支持后自动生效 |
 
 ### 4.14 统一通知（自定义邮件模板）
 
@@ -1220,6 +1221,129 @@ export default (ctx: PluginContext) => {
 | 记录 | 发送的邮件全部写入「通知记录」，成功与失败都记录，插件无需自行落库 |
 | 短信 | 短信模板须在服务商控制台审核，插件通知固定使用通知模板（变量 `name`、`url`，缺省取 `vars.name` / `vars.url`）；短信总开关或通道关闭时自动跳过 |
 | 编辑 | 站长在后台保存的修改存入数据库覆盖，重置后回到插件登记的默认模板 |
+
+### 4.15 页面小组件与统一表单
+
+独立页面的 HTML 正文在沙箱 iframe（`components/site/HtmlPageFrame.tsx`）里渲染，正文中的 `<rn-*>` 标签由 `lib/widgets/page-widgets.ts` 注册并在服务端渲染成真实 HTML。插件需要页面内嵌能力时按下面的约定实现。
+
+#### 4.15.1 两种接入方式
+
+| 场景 | 做法 |
+| --- | --- |
+| 表单不需要人机验证 | 小组件脚本自己渲染、自己提交，写接口在服务端校验 |
+| 表单需要人机验证（整表单） | 不发 `fetch`，改为通知父页面唤起统一 React 表单，由宿主完成验证和提交 |
+| 表单需要人机验证（想保留自己的表单 UI） | 提交前调用 `RNCaptcha.request()` 借用宿主验证组件，拿到验证码 / token 后继续自己的提交 |
+
+#### 4.15.2 需要人机验证时必须唤起父页面表单
+
+iframe 内拿不到宿主的 `CaptchaField` 和站点样式，因此凡是提交需要人机验证的表单，小组件不要自己画验证码，改为通知父页面：
+
+```js
+window.parent.postMessage({ type: 'rn:form:open', form: 'link-apply' }, '*');
+```
+
+宿主在父页面渲染统一的 React 表单（含 `CaptchaField`、联系方式验证、提交与成功态），提交时由统一表单完成验证与写请求。
+
+| form | 说明 | 宿主实现 |
+| --- | --- | --- |
+| `link-apply` | 友链申请 | `components/link/LinkApplyLauncher.tsx` |
+
+#### 4.15.3 自带表单 + 借用验证组件
+
+宿主在 `components/site/HtmlPageFrame.tsx` 里给每个 HTML 页面注入了 `window.RNCaptcha`，小组件保留自己的表单时，提交前只需请求一次验证：
+
+```js
+try {
+  const cap = await RNCaptcha.request({ scene: 'link-apply' });
+  // cap = { code, token, disabled }
+  await fetch('/api/your-endpoint', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      ...form,
+      captchaCode: cap.disabled ? '' : cap.code,
+      turnstileToken: cap.disabled ? '' : cap.token,
+    }),
+  });
+} catch {
+  // 用户取消了验证 不提交
+}
+```
+
+| 项 | 说明 |
+| --- | --- |
+| 返回结构 | `{ code, token, disabled }`，`disabled` 为 `true` 表示站点未启用人机验证，服务端会跳过校验 |
+| 取消 | 用户关闭弹框时 Promise reject，小组件不应继续提交 |
+| 场景 | `scene` 必须与服务端校验时使用的场景一致，否则验证码校验失败 |
+| 校验 | 服务端仍按原逻辑校验 `captchaCode` / `turnstileToken`，桥接层不承担放行责任 |
+
+插件需要少量代码改动：把「自己画验证码」的部分删掉，换成上面这一次 `RNCaptcha.request()` 调用。
+
+#### 4.15.4 约定与禁止项
+
+| 项 | 说明 |
+| --- | --- |
+| 消息协议 | 消息体必须包含 `type: 'rn:form:open'` 与 `form`，新增字段必须向后兼容 |
+| 验证码 | 小组件不得实现或嵌入任何验证码 UI；需要验证时只能用 `rn:form:open` 唤起整表单，或 `RNCaptcha.request()` 借用验证组件 |
+| 新表单接入 | 新增可唤起表单时在宿主对应的 Launcher 里注册（统一入口），不允许只写死在某个插件页面 |
+| 服务端鉴权 | 父页面表单最终调用的写接口仍需服务端校验权限，入口卡片不是安全边界 |
+| 只读组件 | `rn-posts`、`rn-links` 等只读小组件不受此约束，可继续在 iframe 内渲染 |
+
+### 4.16 页面小组件（插件与主题）
+
+页面小组件是 `<rn-*>` 占位标签，在自定义 HTML 页面正文里由服务端渲染，也可以在主题模板里直接用 React 组件渲染。
+
+#### 4.16.1 插件注册
+
+```ts
+export default function createPlugin(ctx: PluginContext): ExtensionHandlers {
+  ctx.pageWidgets.register({
+    tag: `rn-${ctx.slug}-hello`,
+    name: '问候卡片',
+    description: '示例小组件',
+    render: (attrs) =>
+      `<div class="rnw-card"><h3 class="rnw-title">${escapeHtml(attrs.text || '你好')}</h3></div>`,
+  });
+  return {};
+}
+```
+
+| 项 | 说明 |
+| --- | --- |
+| 标签 | 必须以 `rn-` 开头，建议 `rn-<插件slug>-<名称>`；不合法会被跳过并打印告警 |
+| 冲突 | 与内置组件同名时以内置为准；插件之间也不能互相覆盖 |
+| 注册时机 | 插件工厂函数（模块加载）里同步注册，宿主 boot 插件时生效 |
+| 后台可见 | 注册后自动出现在页面编辑器的组件文档里（`/api/console/page-widgets`），`owner` 为插件 slug |
+| 热重载 | 插件重载会先移除它注册的小组件再重新注册 |
+
+#### 4.16.2 主题模板使用
+
+主题由宿主构建期编译，支持 `@/` 别名：
+
+```tsx
+import PageWidget from '@/components/site/PageWidget';
+
+export default function HomeTemplate({ site, posts }: HomeTemplateProps) {
+  return (
+    <div className="space-y-8">
+      <h1>{site.title}</h1>
+      <PageWidget tag="rn-posts" attrs={{ limit: 3, order: 'latest' }} />
+    </div>
+  );
+}
+```
+
+`attrs` 等价于 HTML 标签属性；组件内部会输出小组件样式，未注册的标签返回 `null`。
+
+#### 4.16.3 开发约定
+
+| 项 | 说明 |
+| --- | --- |
+| 转义 | `render` 返回 HTML，所有来自配置、用户、数据库的文本必须转义，禁止拼接未转义内容 |
+| 只读 | 小组件渲染阶段不要做写操作；需要写接口时由页面脚本或表单发起，并在服务端校验权限 |
+| 表单与验证 | 小组件内需要人机验证时按 4.15 处理：唤起父页面表单或 `RNCaptcha.request()`，不得自绘验证码 |
+| 失败处理 | `render` 抛错时宿主会把该组件位置留空，不影响整页渲染 |
+| 样式 | 可复用宿主内置类 `rnw-card` / `rnw-title` / `rnw-meta` 等，避免引入外部样式表污染页面 |
 
 ## 5. 生命周期钩子
 本章只列 `ExtensionHandlers` 中真实存在的生命周期函数。其余扩展点见第 6 章。
