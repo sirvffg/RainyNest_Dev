@@ -52,7 +52,7 @@ export default function createPlugin(ctx: PluginContext): ExtensionHandlers {
 
 | 限制 | 原因 |
 | --- | --- |
-| 不能修改或新增 Next.js 页面路由 | 宿主路由在构建期确定；只能通过 `customFrontendRoutes` 挂到 `/p/*` |
+| 不能修改或新增 Next.js 页面路由 | 宿主路由在构建期确定；只能通过 `customFrontendRoutes` 挂到 `/p/*`，或通过 `customUcRoutes` 挂到 `/uc/p/*` |
 | 不能给既有后台页面注入客户端交互组件 | 后台扩展组件由 `renderToStaticMarkup` 渲染为静态 HTML，不进行客户端 hydration |
 | 不能给既有前台页面注入客户端 hook 组件 | 除主题模板注册表外，前台注入块按静态 HTML 输出 |
 | 不能拦截全部 API | `apiMiddleware` 只接在宿主显式调用 `pluginApiGate` 的少量路由上，见 8.7 |
@@ -3497,6 +3497,78 @@ customFrontendRoutes: [
 - 前台路由与后台页面共用 `admin.js` 时，后台样式与前台布局可能冲突，建议使用独立页面产物或内联样式。
 - CLI 只固定编译 `index`、`admin`、`theme` 三个入口；其他页面若被静态导入会被打包进入口，若被动态导入需要单独存在的 `admin.js`。
 
+#### 6.14.3 `customUcRoutes`（个人中心页面）
+
+插件可以在前台个人中心声明自己的页面，页面渲染在个人中心外壳内（左侧导航 + 移动端顶部导航），不需要修改宿主路由。
+
+类型：
+
+```ts
+customUcRoutes?: UcRouteDef[];
+
+interface UcRouteDef {
+  /** 相对路径，不带前导 /；留空表示插件个人中心首页 */
+  path: string;
+  /** 页面标题与导航文案 */
+  title: string;
+  description?: string;
+  /** lucide 图标名，如 BookOpen / Activity；未识别时使用默认图标 */
+  icon?: string;
+  /** 访问所需权限点（必填；缺省时页面默认不开放） */
+  permission?: string;
+  /** 导航排序，越小越靠前，默认 100 */
+  order?: number;
+  component: () => Promise<{ default: ComponentType }> | { default: ComponentType };
+}
+```
+
+挂载地址：`/uc/p/<插件slug>/<path>`；`path` 为空时是 `/uc/p/<插件slug>`。
+
+权限点要求：
+
+1. `UcRouteDef.permission` 必填，缺省时该页面默认不开放：导航不展示，直接访问返回「页面未开放」；
+2. 同时在 `plugin.json` 的 `permissions` 中登记同名权限点；
+3. 在后台「角色 / 权限」中把权限点分配给对应角色；
+4. 宿主做两层校验：导航按权限过滤，直接访问 URL 时服务端再校验一次，缺权限返回无权限页面，不能只靠隐藏导航。
+
+示例：
+
+```json
+{
+  "permissions": [
+    {
+      "name": "plugin:reading-time:stats",
+      "displayName": "查看阅读统计",
+      "group": "阅读时间"
+    }
+  ]
+}
+```
+
+```ts
+return {
+  customUcRoutes: [
+    {
+      path: 'stats',
+      title: '阅读统计',
+      description: '查看我的阅读数据',
+      icon: 'BookOpen',
+      permission: 'plugin:reading-time:stats',
+      order: 20,
+      component: () => import('./uc-stats.js'),
+    },
+  ],
+};
+```
+
+访问地址：`/uc/p/reading-time/stats`。
+
+注意：
+
+- `icon` 支持常见的 lucide 图标名（BookOpen、Activity、Star、Bell、Rss 等），未识别时统一显示 Puzzle。
+- 页面组件随插件产物加载；需要客户端交互时，在组件文件内声明 `'use client'`。
+- 未在 `plugin.json` 中登记的权限点无法分配给角色，只有超级管理员（`*`）能访问。
+
 ### 6.15 扩展点数量自检
 
 按 `ExtensionHandlers` 实际键统计：
@@ -3511,8 +3583,8 @@ customFrontendRoutes: [
 | 编辑器 | 1 | `editorCreate` |
 | 评论 | 3 | `commentEditorReplace`、`commentListItemContentReplace`、`commentSubjectRef` |
 | 模板 | 1 | `providesTemplates` |
-| 后台 UI 与路由 | 21 | 2 个仪表盘、8 个列表操作、3 个列表字段、6 个 Tab、`customAdminRoutes`、`customFrontendRoutes` |
-| 合计 | 48 | 与 `ExtensionHandlers` 一致 |
+| UI 与路由 | 22 | 2 个仪表盘、8 个列表操作、3 个列表字段、6 个 Tab、`customAdminRoutes`、`customFrontendRoutes`、`customUcRoutes` |
+| 合计 | 49 | 与 `ExtensionHandlers` 一致 |
 
 ---
 
@@ -5340,7 +5412,8 @@ npm run pack
 | 45 | `commentSubjectRef` | 函数/数组 | 评论来源 | `/api/comments` |
 | 46 | `customAdminRoutes` | 数组 | 后台页面 | `app/console/plugin-ext` |
 | 47 | `customFrontendRoutes` | 数组 | 前台页面 | `app/(site)/p/[...path]` |
-| 48 | `customApi` | 数组 | 自定义 API | `app/api/plugin/[...path]` |
+| 48 | `customUcRoutes` | 数组 | 个人中心页面 | `app/uc/p/[slug]/[[...path]]` |
+| 49 | `customApi` | 数组 | 自定义 API | `app/api/plugin/[...path]` |
 
 ### 14.2 类型速查
 
@@ -5417,6 +5490,7 @@ import type {
 | `lib/plugin/engine.ts` | `getPluginNotifier` | `notifier` |
 | `lib/plugin/engine.ts` | `getProvidedTemplates` | `providesTemplates` |
 | `lib/plugin/engine.ts` | `getPluginFrontendRoutes` | `customFrontendRoutes` |
+| `lib/plugin/uc-routes.ts` | `getPluginUcRoutes` | `customUcRoutes` |
 | `lib/plugin/engine.ts` | `runApiMiddlewares` | `apiMiddleware` |
 | `lib/plugin/ui.ts` | `collectInjectFooter` | `injectFooter` |
 | `lib/plugin/ui.ts` | `collectPostContentHtml` | `injectPostContent` |

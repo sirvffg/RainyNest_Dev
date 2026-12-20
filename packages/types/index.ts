@@ -385,6 +385,28 @@ export interface FrontendRouteDef {
   ssr?: boolean;
 }
 
+/**
+ * 个人中心页面（customUcRoutes）
+ * 挂载地址：/uc/p/<插件slug>/<path>
+ * 页面会渲染在个人中心外壳内（左侧导航 + 顶部用户区）
+ */
+export interface UcRouteDef {
+  /** 相对路径，不带前导 /；留空表示插件个人中心首页 */
+  path: string;
+  title: string;
+  description?: string;
+  /** lucide 图标名，如 BookOpen / Activity；未识别时使用默认图标 */
+  icon?: string;
+  /**
+   * 访问所需权限点（必填；缺省时页面默认不开放）
+   * 必须同时在 plugin.json 的 permissions 中声明
+   */
+  permission?: string;
+  /** 导航排序，越小越靠前，默认 100 */
+  order?: number;
+  component: () => Promise<{ default: ComponentType }> | { default: ComponentType };
+}
+
 // ── API 过滤器：所有 /api 请求前置中间件（对应 Halo AdditionalWebFilter）──
 export interface ApiMiddlewareDef {
   /** 匹配的路径前缀，如 /api/posts；留空表示全部 API */
@@ -611,6 +633,8 @@ export interface ExtensionHandlers {
   commentSubjectRef?: () => CommentSubjectRefDef[];
   customAdminRoutes?: (AdminRouteDef | AdminNestedNavDef)[];
   customFrontendRoutes?: FrontendRouteDef[];
+  /** 个人中心页面：挂载在 /uc/p/<插件slug>/<path>，按 permission 控制访问 */
+  customUcRoutes?: UcRouteDef[];
 
   // 自定义 REST API
   customApi?: CustomApiRouteDef[];
