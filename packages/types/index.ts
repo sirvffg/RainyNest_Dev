@@ -152,6 +152,45 @@ export interface PluginContext {
   notify: PluginNotifyApi;
   /** 页面小组件（0.9.0 起支持）：注册 <rn-*> 标签，供自定义 HTML 页面与主题模板使用 */
   pageWidgets: PluginPageWidgetApi;
+  /** 服务端统一上传（0.11.0 起支持）：走与 /api/upload 相同的校验、存储与落库链路 */
+  upload: PluginUploadApi;
+}
+
+// ═══════════════ 统一上传（服务端） ═══════════════
+
+/** ctx.upload 入参：插件已经把文件读进内存 */
+export interface PluginUploadInput {
+  /** 原始文件名，用于附件库展示与扩展名兜底 */
+  filename: string;
+  /** 文件 MIME；图片会按真实字节重新嗅探并纠正 */
+  mimeType: string;
+  /** 文件内容，最大 50MB */
+  buffer: Uint8Array;
+}
+
+export interface PluginUploadResult {
+  /** 站内地址或 attachmentStorage 提供者返回的地址 */
+  url: string;
+  /** local 或存储提供者名称 */
+  storage: string;
+  /** 附件库记录 ID */
+  attachmentId: string;
+}
+
+export interface PluginUploadApi {
+  /**
+   * 服务端直接上传文件：类型校验、内容嗅探、EXIF 转正、
+   * attachmentStorage 存储与附件记录写入全部由宿主统一完成。
+   * 失败时抛出带中文说明的 Error。
+   * 0.11.1 起支持第二参数 onProgress，按阶段上报进度（可选）。
+   */
+  upload: (input: PluginUploadInput, options?: PluginUploadOptions) => Promise<PluginUploadResult>;
+}
+
+/** ctx.upload 可选参数（0.11.1 起） */
+export interface PluginUploadOptions {
+  /** 阶段进度回调：stage 为 size / scan / validate / store / done，percent 为 0-100 */
+  onProgress?: (progress: { stage: string; percent: number }) => void;
 }
 
 // ═══════════════ 通用人机验证 ═══════════════

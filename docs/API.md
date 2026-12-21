@@ -472,11 +472,11 @@ LDAP 不是独立路由，而是凭据登录的分支：
 | 扩展 | `plugin:list`、`plugin:install`、`plugin:uninstall`、`plugin:activate`、`plugin:deactivate`、`plugin:config` |
 | 扩展 | `theme:list`、`theme:install`、`theme:uninstall`、`theme:preview`、`theme:config` |
 | 工具 | `analytics:view`、`analytics:export`、`backup:create`、`backup:restore` |
-| 控制台 | `console:login`、`uc:login` |
+| 控制台 | `console:login`、`console:access`、`uc:login` |
 
 注意：
 
-- 代码中有多处检查 `console:access`（`GET /api/console/attachments`、`GET /api/console/plugin-nav`、`GET /api/console/plugin-widgets`），但该权限键**不在** seed 清单中。除超级管理员（`*`）外，任何自定义角色即使拥有全部已列权限也会得到 `403`。
+- `console:access` 已在 seed 中登记并授予 `editor` / `author` 角色，`GET /api/console/plugin-nav`、`GET /api/console/plugin-widgets` 会正常放行；仅超级管理员（`*`）与这两个角色默认可用，自定义角色需在角色权限里勾选。
 - 代码中检查 `plugin:list`、`theme:list`、`analytics:view` 等键的位置见各接口小节；部分路由仅要求登录而不校验权限。
 
 ### 3.3 401 与 403 的判定位置
@@ -2534,6 +2534,17 @@ curl.exe "http://localhost:3000/api/console/settings" `
 | `ipCustomHeader` | string \| null | ≤100 |
 | `autoBackupCron` | string \| null | ≤120（标准 5 段 cron 文本，仅存储） |
 | `autoBackupKeep` | number | 整数 1–365 |
+| `uploadMaxSizeMb` | number | 整数 1–512（通用附件单文件上限，单位 MB，默认 50） |
+| `storageQuotaMb` | number | 整数 0–1048576（全站附件存储配额，单位 MB，0 表示不限制） |
+| `uploadDedupeEnabled` | boolean | 无（SHA-256 秒传 / 去重开关，默认开启） |
+| `attachmentTrashRetentionHours` | number | 整数 1–720（回收站保留小时，默认 48） |
+| `attachmentOrphanRetentionHours` | number | 整数 1–720（孤儿附件保留小时，默认 24） |
+| `hotlinkProtectionEnabled` | boolean | 无（防盗链开关；环境变量 `UPLOAD_HOTLINK_PROTECTION=1` 时强制开启，后台开关置灰） |
+| `hotlinkAllowlist` | string \| null | ≤2000（换行或逗号分隔的豁免域名，支持 `*.example.com`；站点自身域名、logo、favicon 自动豁免） |
+| `virusScanEnabled`、`virusScanRequired` | boolean | 无 |
+| `virusScanHost` | string \| null | ≤200 |
+| `virusScanPort` | number | 整数 1–65535 |
+| `virusScanTimeoutMs` | number | 整数 1000–60000 |
 | `allowThemeGitInstall` | boolean | 无 |
 | `oauthGithubId`、`oauthGithubSecret` | string \| null | 分别 ≤200 / ≤300 |
 | `oauthGoogleId`、`oauthGoogleSecret` | string \| null | 分别 ≤200 / ≤300 |
@@ -2726,7 +2737,7 @@ curl.exe -X POST "http://localhost:3000/api/console/cache" `
 
 `GET /api/console/attachments`
 
-鉴权：登录 + `console:access`（该权限键未在 seed 中定义，实际仅超级管理员可用）。
+鉴权：登录 + `photo:upload`；管理员与拥有 `photo:delete` 的角色（编辑器）可看全站附件，只有 `photo:upload` 的作者只能看到自己上传的附件。
 
 Query 参数：
 
@@ -2735,6 +2746,10 @@ Query 参数：
 | `page` | number | 否 | 1 | 最小 1 |
 | `size` | number | 否 | 24 | 1–60 |
 | `q` | string | 否 | 空 | 匹配 `name`、`url`、`mimeType` |
+| `status` | string | 否 | `active` | `active`（正常）或 `trashed`（回收站） |
+| `kind` | string | 否 | 空 | `image` / `video` / `audio` / `document` / `archive` / `other` |
+| `storage` | string | 否 | 空 | `local` 或插件提供者名称 |
+| `scene` | string | 否 | 空 | `attachment` / `comment` |
 
 成功响应 `200`：
 
@@ -2748,6 +2763,9 @@ Query 参数：
       "mimeType": "image/jpeg",
       "size": 204800,
       "storage": "local",
+      "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "status": "active",
+      "deletedAt": null,
       "uploaderId": "clx0user0001abcd1234efgh",
       "createdAt": "2026-11-21T08:30:00.000Z",
       "uploader": { "displayName": "管理员", "username": "admin" }
@@ -2757,12 +2775,19 @@ Query 参数：
   "page": 1,
   "size": 24,
   "pages": 1,
+  "status": "active",
+  "counts": { "active": 1, "trashed": 0 },
+  "inUse": ["/uploads/202611/abc123.jpg"],
+  "storageUsage": { "usedBytes": 204800, "quotaMb": 0 },
+  "storages": [{ "storage": "local", "count": 1 }],
   "tabs": [],
   "operations": []
 }
 ```
 
 - `uploader` 为 `null` 时表示由未登录/已删除用户上传。
+- `inUse` 是本页仍被内容 / 站点设置 / 主题 / 插件配置引用的地址（批量判断，整页一次查询）。
+- `storageUsage.quotaMb` 为 0 表示未设置配额；配额在「设置 → 附件」配置，超出后上传返回 `413`。
 
 错误：`401`、`403`、`500`（`读取附件库失败`）。
 
@@ -2777,25 +2802,109 @@ curl.exe "http://localhost:3000/api/console/attachments?page=1&size=24&q=jpg" `
 
 鉴权：登录 + `photo:delete`。
 
-Query 参数：`id`（必填，附件主键）。
+Query 参数：`id`（单条，必填其一）；`ids`（批量，逗号分隔，最多 100 条）；`force=1`（可选，跳过引用检查）；`permanent=1|true`（可选，跳过回收站直接物理删除）。
 
-行为：删除数据库记录；若 `storage === 'local'` 且 `url` 以 `/uploads/` 开头，同步删除 `public` 下的物理文件（文件不存在时忽略）。
+行为：
+
+1. 默认先做一致性检查：扫描文章正文与封面、页面、说说、评论、图库、用户头像、友链图标、菜单图标、站点设置（logo / favicon）、主题配置、插件配置是否仍引用该地址，命中时返回 `409` 与引用清单。
+2. 默认只移入回收站（`status=trashed`，`deletedAt` 记为当前时间），文件不删除，保留期内可恢复。
+3. `permanent=1` 时物理删除：本地存储删除 `public/uploads` 下的文件（已不存在视为一致）；插件存储调用原 provider 的 `delete(url)`。
+4. 物理删除失败会置为 `delete_failed` 并按指数退避自动重试，记录保留；响应仍为 `502` 且 `pending=true`。
+5. 每次删除 / 恢复 / 物理删除都会写一条 `AttachmentLog` 审计记录。
 
 成功响应 `200`：
 
 ```json
-{ "ok": true }
+{ "ok": true, "trashed": true }
 ```
 
-错误：`400`（`缺少 id`）、`401`、`403`、`404`（`附件不存在`）、`500`（`删除失败`）。
+`trashed=false` 表示已物理删除。
+
+引用冲突响应 `409`：
+
+```json
+{ "error": "附件仍被内容引用", "references": [{ "type": "post", "id": "clx0post", "label": "文章「Hello」" }] }
+```
+
+错误：`400`（`缺少 id` / 地址不在上传目录内）、`401`、`403`、`404`（`附件不存在`）、`409`（仍被引用）、`500`（本地文件或记录删除失败）、`502`（存储提供者不可用或远端删除失败）。
 
 ```powershell
 curl.exe -X DELETE "http://localhost:3000/api/console/attachments?id=clx0att0001abcd1234efgh" `
   -H "Cookie: authjs.session-token=<SESSION_COOKIE>"
 ```
 
-### 6.7 备份与恢复
+#### 6.6.3 恢复附件
 
+`POST /api/console/attachments/restore`
+
+鉴权：登录 + `photo:delete`。
+
+请求体：`{ "id": "clx0att0001abcd1234efgh" }`。
+
+行为：把回收站或 `delete_failed` 状态的附件恢复为 `active`，清空 `deletedAt`、`deleteAttempts`、`nextRetryAt`。
+
+成功响应 `200`：`{ "ok": true }`；`404`（附件不存在）。
+
+```powershell
+curl.exe -X POST "http://localhost:3000/api/console/attachments/restore" `
+  -H "Content-Type: application/json" `
+  -H "Cookie: authjs.session-token=<SESSION_COOKIE>" `
+  -d "{\"id\":\"clx0att0001abcd1234efgh\"}"
+```
+
+#### 6.6.4 修改附件可见性
+
+`PATCH /api/console/attachments`
+
+鉴权：登录 + `photo:delete`。请求体：`{ "id": "...", "visibility": "public" | "private" }`。
+
+私有附件（`visibility=private`）直接访问会被中间件拒绝，必须使用签名地址（6.6.5）。成功响应 `200`：`{ "ok": true, "visibility": "private" }`。
+
+#### 6.6.5 签发私有附件地址
+
+`GET /api/console/attachments/sign?url={附件地址}&ttl={秒}`
+
+鉴权：登录 + `photo:upload`；附件记录必须存在且不在回收站。`ttl` 默认 3600，范围 60–86400。
+
+成功响应 `200`：`{ "ok": true, "url": "/uploads/202611/abc.jpg?exp=1797679000000&sig=...", "expiresIn": 3600 }`。
+
+签名由 `HMAC-SHA256(pathname:exp)` 生成，密钥取环境变量 `UPLOAD_SIGN_SECRET`，未配置时使用站点设置里自动生成的密钥。
+
+#### 6.6.6 分片上传（大文件）
+
+`POST /api/upload/chunk`
+
+鉴权：登录 + `photo:upload`（评论图片不走分片，仍用 `/api/upload?scene=comment`）。
+
+表单字段：
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `uploadId` | 是 | 客户端生成，8–64 位字母数字 |
+| `index` | 是 | 分片序号，从 0 开始 |
+| `total` | 是 | 分片总数，1–512 |
+| `chunk` | 是 | 分片内容，单片最大 32MB |
+| `filename` / `mimeType` / `size` | 首片必填 | 原始文件名、MIME、文件总大小 |
+| `visibility` | 否 | `private` 时按私有附件存储 |
+| `abort` | 否 | `1` 时丢弃该会话已上传的分片 |
+
+未收齐时返回 `{ "ok": true, "done": false, "received": 3, "total": 7 }`；最后一片到齐后拼接并走统一校验，返回 `201 { "ok": true, "done": true, "url": "...", "storage": "...", "width": 1920, "height": 1080 }`。超过 6 小时未完成的会话由定时任务清理。
+
+#### 6.6.7 存储策略
+
+`GET /api/console/storage-policies`（`settings:view`）：返回 `{ policies, providers }`，`policies` 按 `priority` 从大到小排列，含 `available`（提供者是否仍注册）。
+
+`POST /api/console/storage-policies`（`settings:update`）：`{ id?, name?, displayName?, provider?, maxSize?, enabled?, priority? }`，带 `id` 为更新，不带为新建（只允许已注册的提供者）。
+
+`PUT /api/console/storage-policies`（`settings:update`）：`{ id, action: "default" | "probe" }`。`probe` 会真实上传一张 1x1 PNG 并删除，用于检测提供者可用性。
+
+`DELETE /api/console/storage-policies?id=...`（`settings:update`）：本地策略不允许删除。
+
+#### 6.6.8 病毒扫描连通性测试
+
+`POST /api/console/settings/test-virus-scan`（`settings:update`）：向 clamd 发送 `zPING`，成功返回 `200 { "ok": true, "message": "ClamAV 可用（12ms）", "latencyMs": 12 }`，失败返回 `400 { "ok": false, "message": "..." }`。
+
+### 6.7 备份与恢复
 所有备份接口仅允许 `permissions` 含 `*` 的超级管理员；其他已登录用户返回 `403`。
 
 #### 6.7.1 备份列表 / 下载
@@ -2827,7 +2936,7 @@ curl.exe -X DELETE "http://localhost:3000/api/console/attachments?id=clx0att0001
 
 - `Content-Type: application/zip`
 - `Content-Disposition: attachment; filename="rainynest-backup-<name>.zip"`
-- Body 为 zip 二进制；包内包含 `blog.db`、`analytics.db`、`plugins-db/*.db`、`plugins-json/*`、`meta.json`。
+- Body 为 zip 二进制；包内包含 `blog.db`、`analytics.db`、`plugins-db/*.db`、`plugins-json/*`、`meta.json`，以及 `uploads/*`（`public/uploads` 下的全部附件文件，直接读取原目录，不复制副本）。
 
 错误：`401`、`403`（`只有管理员可以操作备份`）、`404`（下载失败，`error` 为底层信息）、`500`（`读取备份列表失败`）。
 
@@ -2910,9 +3019,11 @@ curl.exe -X DELETE "http://localhost:3000/api/console/backup?name=20261121-08450
 行为：
 
 - zip：读取 `blog.db` / `analytics.db` / `plugins-db/*.db` / `plugins-json/*`，校验 SQLite 文件头后覆盖。
+- zip 中 `uploads/*` 条目会写回 `public/uploads`（路径穿越校验后逐条落盘），数据库文件恢复正常不受影响。
 - 单文件：按文件名是否含 `analytics` 决定覆盖 `analytics.db` 或 `blog.db`。
 - 恢复前自动创建一份手动备份，返回其名称 `preBackup`。
 - 恢复期间断开并重连 Prisma、关闭插件数据库连接。
+- 备份包内含 `uploads/` 时整体体积可能较大，受 200MB 上传上限约束。
 
 成功响应 `200`：
 
@@ -3474,21 +3585,27 @@ curl.exe "http://localhost:3000/api/plugin/editor-actions" `
 
 `POST /api/upload`
 
-用途：上传图片到插件存储或本地 `public/uploads/{yyyyMM}/`，并写入附件库。
+用途：上传附件到插件存储或本地 `public/uploads/{yyyyMM}/`，并写入附件库。
 
 鉴权：登录 + `photo:upload`。
+
+评论图片：同一入口的 `POST /api/upload?scene=comment`，按评论设置的匿名开关、IP 限流与大小限制处理；旧路径 `/api/comments/upload` 保留为别名。
 
 请求：`multipart/form-data`，字段 `file`。
 
 | 参数 | 类型 | 必填 | 约束 |
 | --- | --- | --- | --- |
-| `file` | File | 是 | ≤10MB；MIME 必须是 `image/jpeg`、`image/png`、`image/gif`、`image/webp`、`image/svg+xml` |
+| `file` | File | 是 | 上限由后台「设置 → 附件」的单文件大小上限决定（默认 50MB，范围 1–512MB）；图片 / 音频 / 视频 / 文档 / 压缩包白名单内类型 |
 
-存储：
+存储（统一由 `lib/upload/handler.ts` + `lib/upload/service.ts` 处理）：
 
-1. 若插件通过 `attachmentStorage` 提供 provider，调用 `provider.upload({ filename, mimeType, size, buffer })`，成功时 `storage` 为 provider 名称。
-2. 否则写本地：`public/uploads/{YYYYMM}/{base36时间戳+随机串}.{ext}`，`url` 为 `/uploads/{YYYYMM}/{filename}`，`storage` 为 `local`。
-3. 上传前会用 `normalizeImage` 做 EXIF 方向校正（sharp 不可用时原样返回）。
+1. 若插件通过 `attachmentStorage` 提供 provider，按插件加载顺序依次调用 `provider.upload({ filename, mimeType, size, buffer })`，单个 30 秒超时、失败冷却 60 秒；成功时 `storage` 为 provider 名称；返回的 `url` 必须是 `http(s)` 或 `/` 开头的站内路径，否则视为非法并尝试下一个 provider。
+2. 全部 provider 失败则写本地：`public/uploads/{YYYYMM}/{base36时间戳+随机串}.{ext}`，`url` 为 `/uploads/{YYYYMM}/{filename}`，`storage` 为 `local`。
+3. 图片按真实字节嗅探并纠正扩展名 / MIME（伪造后缀直接拒绝），SVG 会拦截脚本与事件属性；上传前用 `normalizeImage` 做 EXIF 方向校正（sharp 不可用时原样返回）。
+4. 非图片附件做结构校验：ZIP 结束记录、Office 包内条目 / OLE 流名称、PDF 结束标记、MP4 `moov|mdat`、WebM DocType、文本 UTF-8/GB18030，不匹配直接拒绝。
+5. 后台「设置 → 附件」的病毒扫描开启后，落盘前经 ClamAV INSTREAM 扫描；扫描服务不可用时是否拒绝由同页开关控制；`CLAMAV_HOST` / `CLAMAV_PORT` / `CLAMAV_REQUIRED` 环境变量作为兜底。
+6. 附件记录写入失败时会删除已写入的本地文件 / 调用 provider `delete` 清理远端对象，并返回 500，避免孤儿文件。
+7. 同一内容（SHA-256 + 大小）命中已有 `active` 附件时直接复用，不重复落盘、不新建记录；该行为可在后台「设置 → 附件」关闭秒传去重。
 
 成功响应 `201`：
 
@@ -3500,9 +3617,10 @@ curl.exe "http://localhost:3000/api/plugin/editor-actions" `
 
 | 状态码 | 含义 |
 | --- | --- |
-| 400 | `请求必须是 multipart/form-data` / `缺少 file 字段` / `文件超过 10MB 上限` / `仅支持 jpg / png / gif / webp / svg 图片` |
+| 400 | `请求必须是 multipart/form-data` / `缺少 file 字段` / `文件超过 N MB 上限`（N 为后台配置值，默认 50）/ 不支持的文件类型 / 文件内容与扩展名不符 / 文件未通过病毒扫描 |
 | 401 | 未登录 |
 | 403 | 缺少 `photo:upload` |
+| 500 | 附件记录写入失败（已回滚本次上传） |
 
 ```powershell
 curl.exe -X POST "http://localhost:3000/api/upload" `
@@ -3863,7 +3981,7 @@ export interface ApiMiddlewareDef {
 
 ### 9.2 已知限制与注意事项
 
-1. **`console:access` 权限键未定义**：`/api/console/attachments`、`/api/console/plugin-nav`、`/api/console/plugin-widgets` 检查该键，但 `prisma/seed.ts` 未写入，导致除超级管理员外的角色一律 `403`。
+1. **`console:access` 权限键未定义**：`/api/console/plugin-nav`、`/api/console/plugin-widgets` 检查该键，但 `prisma/seed.ts` 未写入，导致除超级管理员外的角色一律 `403`；附件库已改为校验 `photo:upload`。
 2. ~~**用户接口泄露密码哈希**~~（已修复）：`GET /api/console/users`、`POST /api/console/users`、`PUT /api/console/users/{id}` 已改用白名单 `select`，响应只含 `id`、`username`、`displayName`、`email`、`avatar`、`status`、`createdAt`、`updatedAt`、`lastLoginAt` 与 `roles` 摘要，不再返回 `passwordHash`、`token`、`extra`。
 3. ~~**设置接口泄露密钥**~~（已修复）：`GET /api/console/settings` 仍只要求登录，但 `smtpPass`、`ldapBindPassword`、`oauthGithubSecret`、`oauthGoogleSecret`、`oauthWechatSecret` 已脱敏为空串，仅返回 `hasXxx` 表示是否已配置；`PUT` 传空串或 `null` 保留原值。
 4. **未发布内容可被读取**：`GET /api/pages/{id}`、`GET /api/gallery/{id}` 不校验 `status`，知道主键即可读取草稿/隐藏内容。

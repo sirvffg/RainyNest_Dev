@@ -1342,8 +1342,101 @@ export default function HomeTemplate({ site, posts }: HomeTemplateProps) {
 | 转义 | `render` 返回 HTML，所有来自配置、用户、数据库的文本必须转义，禁止拼接未转义内容 |
 | 只读 | 小组件渲染阶段不要做写操作；需要写接口时由页面脚本或表单发起，并在服务端校验权限 |
 | 表单与验证 | 小组件内需要人机验证时按 4.15 处理：唤起父页面表单或 `RNCaptcha.request()`，不得自绘验证码 |
+| 上传 | 需要选择文件时按 4.17 调用统一接口 `/api/upload`，不得自建上传接口或在小组件里落盘 |
 | 失败处理 | `render` 抛错时宿主会把该组件位置留空，不影响整页渲染 |
 | 样式 | 可复用宿主内置类 `rnw-card` / `rnw-title` / `rnw-meta` 等，避免引入外部样式表污染页面 |
+
+### 4.17 统一上传与删除接口
+
+媒体与附件上传全站只有一个入口，插件不得自建上传接口。
+
+#### 4.17.1 入口
+
+| 场景 | 接口 | 说明 |
+| --- | --- | --- |
+| 通用附件（图片 / 音频 / 视频 / 文档 / 压缩包） | `POST /api/upload` | 需登录 + `photo:upload`，单文件 ≤50MB |
+| 评论图片 | `POST /api/upload?scene=comment` | 按评论设置的匿名开关、IP 限流与大小（1–100MB）；旧路径 `/api/comments/upload` 保留为别名 |
+
+两个入口共用 `lib/upload/handler.ts` + `lib/upload/service.ts`：类型校验、真实内容嗅探、EXIF 转正、插件 `attachmentStorage`、本地落盘、附件记录写入与失败回滚都在这里，插件不需要也不允许重复实现。
+
+请求：`multipart/form-data`，字段 `file`。成功返回：
+
+```json
+{ "url": "/uploads/202612/abc123.jpg", "storage": "local" }
+```
+
+#### 4.17.2 插件里怎么上传
+
+插件后台页面、自定义 HTML 页面、页面小组件都在同源 iframe 内（`allow-same-origin`），直接用 `fetch` 调统一接口即可：
+
+```html
+<input type="file" id="cover" accept="image/*" />
+<script>
+document.getElementById('cover').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const form = new FormData();
+  form.append('file', file);
+  const res = await fetch('/api/upload', { method: 'POST', body: form });
+  const data = await res.json();
+  if (!res.ok) { alert(data.error || '上传失败'); return; }
+  // 把 data.url 存到插件配置 / 插件表 / 表单字段
+});
+</script>
+```
+
+服务端处理器（`customApi`）只接收已经上传好的 `url`，不要接收文件流。
+
+#### 4.17.3 禁止项（宿主会拦截）
+
+| 禁止 | 后果 |
+| --- | --- |
+| 在 `customApi` 里处理 `multipart/form-data` 或 `application/octet-stream` | 宿主直接返回 `400 插件不得自建上传接口` |
+| 自建 `/api/plugin/{slug}/upload` 之类的上传路由 | 同上，请求不会到达插件处理器 |
+| 直接写 `public/uploads`、直接调用 OSS/S3 SDK 落盘 | 文件不在附件库，无法做引用检查与一致性删除，违反统一存储策略 |
+| 自行实现图片类型判断、大小限制、文件落盘 | 必须复用宿主统一校验；服务端需要落文件时用 `ctx.upload`（4.17.6） |
+
+#### 4.17.4 存储提供者与删除
+
+- `attachmentStorage` 是统一接口背后的**存储后端**，不是上传入口；至少实现 `upload`，删除时宿主会调用 `delete(url)`。
+- 插件不得自行删除文件或远端对象：后台附件库删除时宿主先扫描引用（文章 / 页面 / 说说 / 评论 / 图库 / 用户头像 / 友链图标），有引用返回 `409`，确认后带 `force=1` 才删，并调用原 provider 的 `delete`。
+- 插件自建素材的清理由管理员在附件库操作，不要在插件里 `unlink` 或直接调用对象存储删除。
+
+#### 4.17.5 不受该规则约束的专用导入流程
+
+扩展包安装（`/api/console/plugins/install`、`/api/console/themes/install`、`/api/console/extensions/dev-install`）、备份恢复（`/api/console/backup/restore`）、表情库导入（`/api/console/emojis/*`）属于专用导入流程，不使用附件库，不受统一上传接口约束。
+
+#### 4.17.6 `ctx.upload`（服务端上传）
+
+纯服务端场景（定时任务、`onMount`、`customApi` 内部拿到远程文件）没有浏览器可调 HTTP 接口，使用 `ctx.upload`，走的仍是同一条统一链路：
+
+```ts
+const { url, storage, attachmentId } = await ctx.upload.upload({
+  filename: 'cover.jpg',
+  mimeType: 'image/jpeg',
+  buffer, // Uint8Array
+});
+
+// 0.11.1 起可传第二参数接收阶段进度
+await ctx.upload.upload(
+  { filename: 'cover.jpg', mimeType: 'image/jpeg', buffer },
+  { onProgress: ({ stage, percent }) => ctx.log?.info(`上传 ${stage} ${percent}%`) }
+);
+```
+
+| 项 | 说明 |
+| --- | --- |
+| 校验 | 单文件上限读后台「设置 → 附件」（默认 50MB，范围 1–512MB）；图片按真实字节嗅探并纠正扩展名，其它类型走统一白名单与结构校验；配置 ClamAV 时同样做病毒扫描 |
+| 存储 | 与网页端一致：按后台「设置 → 附件」的存储策略优先级依次尝试 `attachmentStorage`，失败回退本地 |
+| 记录 | 写入附件库（含场景 / 存储路径 / 宽高 / 配额校验 / 审计），`uploaderId` 为空（系统上传），返回 `attachmentId` |
+| 场景 | 固定 `attachment`；评论图片仍必须走 `/api/upload?scene=comment` |
+| 失败 | 抛带中文说明的 `Error`，由插件自行捕获并记日志；配额超限时同样抛错 |
+| 进度 | 阶段进度（`size` / `scan` / `validate` / `store` / `done`）通过第二参数 `onProgress` 回调；字节级进度只对浏览器上传有意义，插件 UI 需要时用 `/api/upload` + XHR |
+| 边界 | 只用于插件自己的服务端逻辑，不得拿它替用户投稿或绕过前端权限；接口不会校验调用者身份 |
+
+> 层级约定：`ctx.upload` 仅面向插件；宿主内部代码（接口、定时任务、系统功能）一律直接调用 `lib/upload/service.ts` 的 `storeUpload`，不得反过来调用 `ctx.upload`；插件也不得直接 import 宿主 `lib` 代码。
+>
+> 该能力需要 `@rainynest/plugin-types@0.11.0` 及以上版本；`onProgress` 需要 `0.11.1` 及以上。
 
 ## 5. 生命周期钩子
 本章只列 `ExtensionHandlers` 中真实存在的生命周期函数。其余扩展点见第 6 章。
@@ -2334,21 +2427,36 @@ interface AttachmentStorageProvider {
 }
 ```
 
-宿主：`app/api/upload/route.ts` 的 `POST`。
+宿主：`/api/upload`（统一 HTTP 入口，`?scene=comment` 为评论图片）与 `ctx.upload`，两者共用 `lib/upload/handler.ts` / `lib/upload/service.ts`。
 
 行为：
 
-1. 校验登录与 `photo:upload` 权限。
-2. 仅接受图片 MIME：`image/jpeg`、`image/png`、`image/webp`、`image/gif`。
-3. 单文件不超过 10MB。
-4. 使用 `sharp` 归一化图片。
-5. 调用第一个 `attachmentStorage` 提供者。
-6. 提供者抛错或返回的 `url` 为空时，回退本地磁盘。
-7. 附件记录中的 `storage` 字段写入提供者名称；本地回退时写入 `local`。
+1. 校验登录与 `photo:upload` 权限；评论图片另有「允许匿名上传」开关与 IP 限流。
+2. 接受图片、音频、视频、文档、压缩包，单文件大小上限在后台「设置 → 附件」配置（默认 50MB，范围 1–512MB）；评论图片只接受图片，大小由后台评论设置控制（1–100MB，默认 10MB）。
+3. 可选病毒扫描：在后台「设置 → 附件」填写 ClamAV 主机与端口后，所有上传先经 ClamAV INSTREAM 扫描；扫描服务不可用时是否拒绝上传由同页开关控制；`CLAMAV_HOST` / `CLAMAV_PORT` / `CLAMAV_REQUIRED` 环境变量作为兜底。
+4. 图片按真实字节嗅探并自动纠正扩展名 / MIME；SVG 会拦截脚本、事件属性、外链 `use` 等危险特征，评论图片直接拒绝 SVG。
+5. 非图片附件做结构级校验：ZIP 需有完整结束记录；docx / xlsx / pptx 检查包内 `document.xml` / `workbook.xml` / `presentation.xml`；doc / xls / ppt 检查 OLE 流名称；PDF 检查 `%%EOF`；MP4 / M4A / MOV 检查 `moov` / `mdat`；WebM 检查 DocType；文本支持 UTF-8 与 GB18030。
+6. 使用 `sharp` 归一化图片（EXIF 转正，sharp 不可用时原样上传）。
+7. 按插件加载顺序依次尝试 `attachmentStorage` 提供者，单个 30 秒超时、失败冷却 60 秒；地址必须是 `http(s)` 或 `/` 开头，否则视为失败。
+8. 全部提供者失败回退本地。记录写入失败会删除本地文件 / 调用 `delete` 清理远端对象，并让本次上传返回 500。
 
-执行顺序：只取第一个提供者。
+后台「设置 → 附件」还统一管理：单文件大小上限、秒传（SHA-256 去重）开关、回收站保留时长、孤儿附件保留时长（孤儿先移入回收站，再按回收站时长清理），保存后立即生效，插件无需也无法单独配置。
 
-失败：回退本地，不尝试第二个提供者。
+提供者健康：失败后 60 秒内跳过该提供者，冷却表是进程内状态，多实例部署各自独立。
+
+删除与回收站：
+
+- 默认删除只做引用检查，然后移入回收站（`status=trashed`，文件保留），48 小时内可恢复；`permanent=1` 才物理删除（本地 unlink / 提供者 `delete`）。
+- 物理删除失败会进入 `delete_failed` 并按指数退避自动重试，记录保留便于对账。
+- 回收站超期清理前会再查一次引用，仍被引用则自动恢复为正常附件。
+- 内容变化（文章 / 页面 / 说说正文删图、换封面、删除内容、编辑评论）会把不再被引用的附件移入回收站；上传后 24 小时仍无人引用的孤儿附件也会被移入回收站。
+- 秒传：同一内容（SHA-256 + 大小）且仍为 `active` 的附件直接复用，不重复落盘、不新建记录。
+
+删除评论时会清理正文引用的附件：本地文件与插件对象存储统一走同一套删除逻辑，仍被文章 / 页面 / 说说 / 其它评论引用时保留。
+
+附件库可见范围：管理员与拥有 `photo:delete` 的角色（编辑器）可看全站附件；只有 `photo:upload` 的作者只能看到自己上传的附件。
+
+公开访问：`/uploads/*` 默认公开直读（随机文件名 + `nosniff` + SVG 沙箱 CSP + `noindex`）。防盗链在后台「设置 → 附件」里开启，可配置豁免域名（`cdn.example.com`、`*.example.com`），站点自身域名、logo 与 favicon 始终豁免，无 Referer 的直链与 RSS 阅读器仍放行；环境变量 `UPLOAD_HOTLINK_PROTECTION=1` 会强制开启并让后台开关置灰。私有附件应使用对象存储私有桶与签名 URL，宿主不会对公开图片做登录校验。
 
 示例：
 
@@ -2369,9 +2477,10 @@ attachmentStorage: {
 
 限制：
 
-- 只能处理图片上传；其他附件不经过该扩展点。
-- 宿主不会调用 `delete`；删除附件时不会自动清理远端对象，需要插件自行监听或提供管理入口。
-- `size` 是归一化前的原始大小。
+- 音视频、文档、压缩包等非图片附件同样经过该扩展点，不只限于图片。
+- 提供者 `delete` 会在物理删除时调用：后台彻底删除、回收站超期清理、生命周期清理都会触发；远端对象必须由写入时的同一个提供者删除。
+- 存储提供者按插件加载顺序依次尝试，失败冷却 60 秒后跳过，全部失败回退本地。
+- `size` 是归一化后的实际字节数；提供者收到的 `buffer` 与附件记录、`size` 完全一致。原始上传体积不单独提供，插件如需自行使用浏览器端的 `file.size`。
 
 #### 6.5.4 `notifier`
 
@@ -5378,7 +5487,7 @@ npm run pack
 | 11 | `onPageView` | 函数 | 访问统计 | `app/api/analytics/pv/route.ts` |
 | 12 | `searchProvider` | 对象 | 搜索 | `lib/search/default-provider.ts` |
 | 13 | `apiMiddleware` | 数组 | 8 个核心 API | `lib/plugin/api-gate.ts` |
-| 14 | `attachmentStorage` | 对象 | 图片上传 | `app/api/upload/route.ts` |
+| 14 | `attachmentStorage` | 对象 | 附件/评论图片上传 | `lib/upload/service.ts` |
 | 15 | `notifier` | 对象 | 邮件 | `lib/mailer.ts` |
 | 16 | `providesTemplates` | 数组 | 模板声明 | `engine.ts` `getProvidedTemplates` |
 | 17 | `injectSidebarWidget` | 函数 | 前台侧栏 | `components/layout/Sidebar.tsx` |
@@ -5573,8 +5682,9 @@ import type {
 14. **`SearchProvider.builtIn` 无效**
     - 宿主不使用。
 
-15. **`AttachmentStorageProvider.delete` 不会被调用**
-    - 删除附件不会清理远端对象。
+15. **`AttachmentStorageProvider.delete` 只在附件库删除时调用**
+    - 仅当后台删除的附件 `storage` 与提供者 `name` 一致时才调用；评论删除时的本地图片清理不经过提供者。
+    - 提供者未实现 `delete`、卸载或改名后无法匹配时，宿主拒绝删除并保留记录，避免产生远端孤儿文件。
 
 16. **`ListItemOperationDef.variant` 多数页面未使用**
     - 统一渲染为文字链接。
