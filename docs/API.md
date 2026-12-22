@@ -2808,7 +2808,7 @@ Query 参数：`id`（单条，必填其一）；`ids`（批量，逗号分隔�
 
 1. 默认先做一致性检查：扫描文章正文与封面、页面、说说、评论、图库、用户头像、友链图标、菜单图标、站点设置（logo / favicon）、主题配置、插件配置是否仍引用该地址，命中时返回 `409` 与引用清单。
 2. 默认只移入回收站（`status=trashed`，`deletedAt` 记为当前时间），文件不删除，保留期内可恢复。
-3. `permanent=1` 时物理删除：本地存储删除 `public/uploads` 下的文件（已不存在视为一致）；插件存储调用原 provider 的 `delete(url)`。
+3. `permanent=1` 时物理删除：本地存储删除 `data/uploads` 下的文件（已不存在视为一致）；插件存储调用原 provider 的 `delete(url)`。
 4. 物理删除失败会置为 `delete_failed` 并按指数退避自动重试，记录保留；响应仍为 `502` 且 `pending=true`。
 5. 每次删除 / 恢复 / 物理删除都会写一条 `AttachmentLog` 审计记录。
 
@@ -2944,7 +2944,7 @@ curl.exe -X POST "http://localhost:3000/api/console/attachments/restore" `
 
 - `Content-Type: application/zip`
 - `Content-Disposition: attachment; filename="rainynest-backup-<name>.zip"`
-- Body 为 zip 二进制；包内包含 `blog.db`、`analytics.db`、`plugins-db/*.db`、`plugins-json/*`、`meta.json`，以及 `uploads/*`（`public/uploads` 下的全部附件文件，直接读取原目录，不复制副本）。
+- Body 为 zip 二进制；包内包含 `blog.db`、`analytics.db`、`plugins-db/*.db`、`plugins-json/*`、`meta.json`，以及 `uploads/*`（`data/uploads` 下的全部附件文件，直接读取原目录，不复制副本）。
 
 错误：`401`、`403`（`只有管理员可以操作备份`）、`404`（下载失败，`error` 为底层信息）、`500`（`读取备份列表失败`）。
 
@@ -3027,7 +3027,7 @@ curl.exe -X DELETE "http://localhost:3000/api/console/backup?name=20261121-08450
 行为：
 
 - zip：读取 `blog.db` / `analytics.db` / `plugins-db/*.db` / `plugins-json/*`，校验 SQLite 文件头后覆盖。
-- zip 中 `uploads/*` 条目会写回 `public/uploads`（路径穿越校验后逐条落盘），数据库文件恢复正常不受影响。
+- zip 中 `uploads/*` 条目会写回 `data/uploads`（路径穿越校验后逐条落盘），数据库文件恢复正常不受影响。
 - 单文件：按文件名是否含 `analytics` 决定覆盖 `analytics.db` 或 `blog.db`。
 - 恢复前自动创建一份手动备份，返回其名称 `preBackup`。
 - 恢复期间断开并重连 Prisma、关闭插件数据库连接。
@@ -3224,7 +3224,7 @@ curl.exe -X POST "http://localhost:3000/api/console/plugins/hello/deactivate" `
 
 | 字段 | 类型 | 必填 | 约束 |
 | --- | --- | --- | --- |
-| `config` | object | 是 | 任意键值对象，整体替换 `db/plugins-json/<slug>.config.json` |
+| `config` | object | 是 | 任意键值对象，整体替换 `data/plugins-json/<slug>.config.json` |
 
 成功响应 `200`：
 
@@ -3593,7 +3593,7 @@ curl.exe "http://localhost:3000/api/plugin/editor-actions" `
 
 `POST /api/upload`
 
-用途：上传附件到插件存储或本地 `public/uploads/{yyyyMM}/`，并写入附件库。
+用途：上传附件到插件存储或本地 `data/uploads/{yyyyMM}/`，并写入附件库。
 
 鉴权：登录 + `photo:upload`。
 
@@ -3608,7 +3608,7 @@ curl.exe "http://localhost:3000/api/plugin/editor-actions" `
 存储（统一由 `lib/upload/handler.ts` + `lib/upload/service.ts` 处理）：
 
 1. 若插件通过 `attachmentStorage` 提供 provider，按插件加载顺序依次调用 `provider.upload({ filename, mimeType, size, buffer })`，单个 30 秒超时、失败冷却 60 秒；成功时 `storage` 为 provider 名称；返回的 `url` 必须是 `http(s)` 或 `/` 开头的站内路径，否则视为非法并尝试下一个 provider。
-2. 全部 provider 失败则写本地：`public/uploads/{YYYYMM}/{base36时间戳+随机串}.{ext}`，`url` 为 `/uploads/{YYYYMM}/{filename}`，`storage` 为 `local`。
+2. 全部 provider 失败则写本地：`data/uploads/{YYYYMM}/{base36时间戳+随机串}.{ext}`，`url` 为 `/uploads/{YYYYMM}/{filename}`，`storage` 为 `local`。
 3. 图片按真实字节嗅探并纠正扩展名 / MIME（伪造后缀直接拒绝），SVG 会拦截脚本与事件属性；上传前用 `normalizeImage` 做 EXIF 方向校正（sharp 不可用时原样返回）。
 4. 非图片附件做结构校验：ZIP 结束记录、Office 包内条目 / OLE 流名称、PDF 结束标记、MP4 `moov|mdat`、WebM DocType、文本 UTF-8/GB18030，不匹配直接拒绝。
 5. 后台「设置 → 附件」的病毒扫描开启后，落盘前经 ClamAV INSTREAM 扫描；扫描服务不可用时是否拒绝由同页开关控制；`CLAMAV_HOST` / `CLAMAV_PORT` / `CLAMAV_REQUIRED` 环境变量作为兜底。

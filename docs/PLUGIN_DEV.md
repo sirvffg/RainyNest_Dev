@@ -682,7 +682,7 @@ PUT /api/console/plugins/<slug>/config
 ### 3.5 `config.json` 与运行时配置
 
 - 包内可带 `config.json` 作为默认配置。
-- 首次启动时，如果 `db/plugins-json/<slug>.config.json` 不存在，宿主复制包内 `config.json`；不存在则写 `{}`。
+- 首次启动时，如果 `data/plugins-json/<slug>.config.json` 不存在，宿主复制包内 `config.json`；不存在则写 `{}`。
 - 已存在的配置永远不会被覆盖，升级保留用户配置。
 - `ctx.config` 是启动时读取的快照，只读；宿主没有向插件暴露配置写入接口。
 - 修改配置后，下次 `bootPlugins` 会重新读取；`PUT config` 已调用 `resetPluginCache()`，通常下一次扩展点执行即可看到新值。
@@ -726,9 +726,9 @@ CLI 校验（`tools/ext-cli/lib/validate.js`）：
 
 - 插件运行在宿主 Node 进程内，没有子进程、Worker 或隔离上下文。
 - 安装目录固定为 `<cwd>/scripts/plugins`。
-- 独立 SQLite 固定为 `<cwd>/db/plugins-db/<slug>.db`。
-- JSON 存储固定为 `<cwd>/db/plugins-json/<slug>.run.json` 与 `<slug>.config.json`。
-- 上传文件默认落 `<cwd>/public/uploads/yyyyMM/`。
+- 独立 SQLite 固定为 `<数据根>/plugins-db/<slug>.db`。
+- JSON 存储固定为 `<数据根>/plugins-json/<slug>.run.json` 与 `<slug>.config.json`。
+- 上传文件默认落 `<数据根>/uploads/yyyyMM/`。
 
 服务端代码必须依赖 `process.cwd()` 为项目根目录。Next.js 的 `next start` 与 `next dev` 都满足该前提。
 
@@ -881,9 +881,9 @@ const g = globalThis as unknown as {
 - `source=builtin` 的插件只允许停用，不允许卸载。
 - 磁盘 `plugin.json` 标记 `native: true` 的插件卸载时直接返回 403「内置插件不可卸载」，早于 `source` 校验。
 - `keepData=1` 保留：
-  - `db/plugins-db/<slug>.db`、`-wal`、`-shm`
-  - `db/plugins-json/<slug>.run.json`
-  - `db/plugins-json/<slug>.config.json`
+  - `data/plugins-db/<slug>.db`、`-wal`、`-shm`
+  - `data/plugins-json/<slug>.run.json`
+  - `data/plugins-json/<slug>.config.json`
 - 不保留时先关闭数据库连接，再删除上述文件。
 - 无论是否 `keepData`，都会清理插件注册在系统侧的 RBAC 数据（在删除目录前先读 `plugin.json` 拿到声明）：
   - `RoleTemplate`：按 `pluginSlug` 删除该插件全部模板（`RoleTemplatePermission` 级联；已基于模板创建的角色 `roleTemplateId` 置空，角色本身与权限保留）。
@@ -1393,7 +1393,7 @@ document.getElementById('cover').addEventListener('change', async (e) => {
 | --- | --- |
 | 在 `customApi` 里处理 `multipart/form-data` 或 `application/octet-stream` | 宿主直接返回 `400 插件不得自建上传接口` |
 | 自建 `/api/plugin/{slug}/upload` 之类的上传路由 | 同上，请求不会到达插件处理器 |
-| 直接写 `public/uploads`、直接调用 OSS/S3 SDK 落盘 | 文件不在附件库，无法做引用检查与一致性删除，违反统一存储策略 |
+| 直接写 `data/uploads`、直接调用 OSS/S3 SDK 落盘 | 文件不在附件库，无法做引用检查与一致性删除，违反统一存储策略 |
 | 自行实现图片类型判断、大小限制、文件落盘 | 必须复用宿主统一校验；服务端需要落文件时用 `ctx.upload`（4.17.6） |
 
 #### 4.17.4 存储提供者与删除
@@ -3705,8 +3705,8 @@ return {
 | --- | --- | --- | --- |
 | 宿主主库 | 由 `DATABASE_URL` 决定 | `ctx.db` | 需要与文章、用户、评论关联的数据 |
 | 访问统计库 | 由统计配置决定 | `ctx.analytics` | 访问日志、PV/UV |
-| 插件独立 SQLite | `db/plugins-db/<slug>.db` | `ctx.pluginDb` | 插件私有结构化数据 |
-| 插件 JSON | `db/plugins-json/<slug>.run.json`、`<slug>.config.json` | `ctx.pluginJson`、`ctx.config` | 小体积键值、运行状态、配置 |
+| 插件独立 SQLite | `data/plugins-db/<slug>.db` | `ctx.pluginDb` | 插件私有结构化数据 |
+| 插件 JSON | `data/plugins-json/<slug>.run.json`、`<slug>.config.json` | `ctx.pluginJson`、`ctx.config` | 小体积键值、运行状态、配置 |
 
 ### 7.1 JSON 运行存储
 
@@ -3720,7 +3720,7 @@ interface PluginJsonStore {
 }
 ```
 
-对应文件：`db/plugins-json/<slug>.run.json`。
+对应文件：`data/plugins-json/<slug>.run.json`。
 
 行为：
 
@@ -3752,7 +3752,7 @@ async onMount(ctx) {
 
 ### 7.2 配置存储
 
-文件：`db/plugins-json/<slug>.config.json`。
+文件：`data/plugins-json/<slug>.config.json`。
 
 - 安装/启动时 `ensurePluginConfigFile` 初始化：
   - 已有文件不覆盖。
@@ -3786,7 +3786,7 @@ interface PluginDatabase {
 实际实现：
 
 - 使用 `better-sqlite3`。
-- 文件：`db/plugins-db/<slug>.db`。
+- 文件：`data/plugins-db/<slug>.db`。
 - 首次访问属性时创建目录并打开连接。
 - `journal_mode = WAL`。
 - `foreign_keys = ON`。
@@ -3891,7 +3891,7 @@ ctx.pluginDb
 3. 归一化图片。
 4. 若存在 `attachmentStorage` 提供者，调用 `upload`。
 5. 成功且 `url` 非空则使用返回结果。
-6. 否则写入 `public/uploads/<yyyyMM>/`。
+6. 否则写入 `data/uploads/<yyyyMM>/`。
 7. 创建 `Attachment` 记录，`storage` 标记来源。
 
 插件侧注意：
