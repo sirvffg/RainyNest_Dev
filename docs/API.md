@@ -2839,11 +2839,13 @@ curl.exe -X DELETE "http://localhost:3000/api/console/attachments?id=clx0att0001
 
 鉴权：登录 + `photo:delete`。
 
-请求体：`{ "id": "clx0att0001abcd1234efgh" }`。
+请求体：`{ "id": "clx0att0001..." }` 或批量 `{ "ids": ["...", "..."] }`（最多 100 条）。
 
 行为：把回收站或 `delete_failed` 状态的附件恢复为 `active`，清空 `deletedAt`、`deleteAttempts`、`nextRetryAt`。
 
-成功响应 `200`：`{ "ok": true }`；`404`（附件不存在）。
+恢复前会校验本地文件是否还在：文件已被手工删除时返回 `409 { "error": "文件已丢失，无法恢复；可改为「彻底删除」清理这条记录" }`，此时应改用 `DELETE ?force=true` 清理记录。
+
+单条成功响应 `200`：`{ "ok": true, "restored": 1, "failed": 0, "results": [...] }`；批量响应同结构，`failed` 为失败条数，`results` 逐条给出 `{ id, ok, error? }`。
 
 ```powershell
 curl.exe -X POST "http://localhost:3000/api/console/attachments/restore" `
@@ -2856,9 +2858,9 @@ curl.exe -X POST "http://localhost:3000/api/console/attachments/restore" `
 
 `PATCH /api/console/attachments`
 
-鉴权：登录 + `photo:delete`。请求体：`{ "id": "...", "visibility": "public" | "private" }`。
+鉴权：登录 + `photo:delete`。请求体：`{ "id": "...", "visibility": "public" | "private", "force"?: false }`，批量用 `{ "ids": [...], "visibility": "private" }`。
 
-私有附件（`visibility=private`）直接访问会被中间件拒绝，必须使用签名地址（6.6.5）。成功响应 `200`：`{ "ok": true, "visibility": "private" }`。
+私有附件（`visibility=private`）直接访问会被中间件拒绝，必须使用签名地址（6.6.5）。改为 `private` 时会先检查该地址是否仍被内容引用：有引用返回 `409 { error, references }`，确认要强制生效时带 `force: true` 重试。同一地址的多条记录会一起改（`updateMany`），避免同 URL 一半公开一半私密。成功响应 `200`：`{ "ok": true, "visibility": "private" }`；批量额外返回 `updated`、`skipped`、`results`。
 
 #### 6.6.5 签发私有附件地址
 
@@ -2898,7 +2900,13 @@ curl.exe -X POST "http://localhost:3000/api/console/attachments/restore" `
 
 `PUT /api/console/storage-policies`（`settings:update`）：`{ id, action: "default" | "probe" }`。`probe` 会真实上传一张 1x1 PNG 并删除，用于检测提供者可用性。
 
-`DELETE /api/console/storage-policies?id=...`（`settings:update`）：本地策略不允许删除。
+`DELETE /api/console/storage-policies?id=...`（`settings:update`）：至少保留一条策略，删最后一条会被拒绝。
+
+#### 6.6.7.1 存储对账与迁移
+
+`GET /api/console/storage?limit=50`（`settings:view`）：返回 `{ disk: { files, bytes }, records: { total, local, remote }, missingFiles[], untrackedFiles[], summary }`。`missingFiles` 是「记录在但磁盘没有文件」，`untrackedFiles` 是「磁盘有文件但没有记录」。
+
+`POST /api/console/storage`（`settings:update`）：`{ provider, dryRun?, limit? }`，把本地附件迁到指定插件提供者。默认 `dryRun: true` 只列候选；只迁移未被任何内容引用的附件，被引用的会在 `skippedReferenced` 中计数。返回 `{ scanned, migrated, skippedReferenced, skippedMissing, failed[], items[] }`。
 
 #### 6.6.8 病毒扫描连通性测试
 
