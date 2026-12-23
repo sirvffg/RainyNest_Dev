@@ -2537,6 +2537,7 @@ curl.exe "http://localhost:3000/api/console/settings" `
 | `uploadMaxSizeMb` | number | 整数 1–512（通用附件单文件上限，单位 MB，默认 50） |
 | `storageQuotaMb` | number | 整数 0–1048576（全站附件存储配额，单位 MB，0 表示不限制） |
 | `uploadDedupeEnabled` | boolean | 无（SHA-256 秒传 / 去重开关，默认开启） |
+| `uploadDedupeScope` | `policy` \| `all` | 秒传范围；`policy`（默认）只在本次选择的存储库内复用，`all` 允许全站跨存储库复用 |
 | `attachmentTrashRetentionHours` | number | 整数 1–720（回收站保留小时，默认 48） |
 | `attachmentOrphanRetentionHours` | number | 整数 1–720（孤儿附件保留小时，默认 24） |
 | `hotlinkProtectionEnabled` | boolean | 无（防盗链开关；环境变量 `UPLOAD_HOTLINK_PROTECTION=1` 时强制开启，后台开关置灰） |
@@ -2894,13 +2895,22 @@ curl.exe -X POST "http://localhost:3000/api/console/attachments/restore" `
 
 #### 6.6.7 存储策略
 
-`GET /api/console/storage-policies`（`settings:view`）：返回 `{ policies, providers }`，`policies` 按 `priority` 从大到小排列，含 `available`（提供者是否仍注册）。
+`GET /api/console/storage-policies`（`settings:view`）：返回 `{ policies, providers, drivers }`，`policies` 按 `priority` 从大到小排列，含 `available`（提供者是否仍注册）与脱敏后的 `config`；`drivers` 是内置驱动元数据（`local` / `s3` / `aliyun-oss` / `tencent-cos` / `huawei-obs` / `rainyun-oss`，含字段声明，不含凭据）。
 
-`POST /api/console/storage-policies`（`settings:update`）：`{ id?, name?, displayName?, provider?, maxSize?, enabled?, priority? }`，带 `id` 为更新，不带为新建（只允许已注册的提供者）。
+`POST /api/console/storage-policies`（`settings:update`）：`{ id?, name?, displayName?, provider?, maxSize?, enabled?, priority?, config? }`，带 `id` 为更新，不带为新建（只允许已注册的提供者）。`config` 为内置驱动参数（例如本地存储的 `subdir` / `monthFolder`）；编辑时密钥字段留空表示保留原值。
 
-`PUT /api/console/storage-policies`（`settings:update`）：`{ id, action: "default" | "probe" }`。`probe` 会真实上传一张 1x1 PNG 并删除，用于检测提供者可用性。
+`POST /api/console/storage-policies/test`（`settings:update`）：`{ id?, provider, config? }`，不落库直接测试连接；带 `id` 时密钥留空会沿用已保存值。本地存储同样会真实写一张 1x1 PNG 再删除。
 
-`DELETE /api/console/storage-policies?id=...`（`settings:update`）：至少保留一条策略，删最后一条会被拒绝。
+`PUT /api/console/storage-policies`（`settings:update`）：`{ id, action: "default" | "probe" }`。`probe` 会真实上传一张 1x1 PNG 并删除，用于检测提供者可用性（本地与云端均支持）。
+
+`DELETE /api/console/storage-policies?id=...&mode=keep|migrate|purge[&targetId=...]`（`settings:update`）：只要求至少保留一条存储库。`mode` 决定库内附件的处置：
+- `keep`（默认）：仅删配置，附件记录与文件全部保留，`policyId` 置空，链接继续可用；
+- `migrate`：把该库附件逐个复制到 `targetId` 指定的存储库，更新 `url/storage/policyId` 后清理源文件，再删除原库；任一附件失败则中止删除（已迁移的不会重复处理，可重试）；
+- `purge`：删除该库附件的物理文件/远端对象与附件记录，再删除原库；有失败同样中止，避免配置丢失后无法重试。
+
+`listStoragePolicies` 返回的每条存储库带 `attachmentCount`，供删除前选择处置方式。
+
+本地存储是可配置驱动，配置项与 Halo 对齐：`subdir`（存储位置，相对 `data/uploads`）、`monthFolder`（是否按年月分目录）、`allowedFileTypes`（`ALL` 或 `IMAGE,SVG,VIDEO,AUDIO,DOCUMENT,ARCHIVE` 逗号多选，上传时按真实类型拦截，不符合返回 400）、`renameMethod`（`RANDOM` 随机字符串 / `UUID` / `TIMESTAMP` 毫秒时间戳 / `NONE` 保留原始文件名，重名自动追加后缀）、`randomLength`（随机名长度 8-64）。因此可以建多条本地策略；上传地址形如 `/uploads/<subdir>/<YYYYMM>/<文件名>`，评论图片固定多一层 `comments`。单文件大小上限沿用策略的 `maxSize`。
 
 #### 6.6.7.1 存储对账与迁移
 
@@ -3607,13 +3617,13 @@ curl.exe "http://localhost:3000/api/plugin/editor-actions" `
 
 存储（统一由 `lib/upload/handler.ts` + `lib/upload/service.ts` 处理）：
 
-1. 若插件通过 `attachmentStorage` 提供 provider，按插件加载顺序依次调用 `provider.upload({ filename, mimeType, size, buffer })`，单个 30 秒超时、失败冷却 60 秒；成功时 `storage` 为 provider 名称；返回的 `url` 必须是 `http(s)` 或 `/` 开头的站内路径，否则视为非法并尝试下一个 provider。
-2. 全部 provider 失败则写本地：`data/uploads/{YYYYMM}/{base36时间戳+随机串}.{ext}`，`url` 为 `/uploads/{YYYYMM}/{filename}`，`storage` 为 `local`。
+1. 上传只写入唯一目标存储库：显式选择 → 后台「后台上传默认存储库」→ 启用策略中优先级最高的一条（云端策略优先，本地只在没有云端策略时兜底）。目标是插件 provider 时只调用该 provider 的 `upload({ filename, mimeType, size, buffer })`（单个 30 秒超时）；成功时 `storage` 为 provider 名称；返回的 `url` 必须是 `http(s)` 或 `/` 开头的站内路径，否则视为失败。
+2. 目标 provider 失败直接返回 502 并带上原因（不会自动换下一个 provider，也不回退本地）；目标是本地时写 `data/uploads/{YYYYMM}/{base36时间戳+随机串}.{ext}`，`storage` 为 `local`。
 3. 图片按真实字节嗅探并纠正扩展名 / MIME（伪造后缀直接拒绝），SVG 会拦截脚本与事件属性；上传前用 `normalizeImage` 做 EXIF 方向校正（sharp 不可用时原样返回）。
 4. 非图片附件做结构校验：ZIP 结束记录、Office 包内条目 / OLE 流名称、PDF 结束标记、MP4 `moov|mdat`、WebM DocType、文本 UTF-8/GB18030，不匹配直接拒绝。
 5. 后台「设置 → 附件」的病毒扫描开启后，落盘前经 ClamAV INSTREAM 扫描；扫描服务不可用时是否拒绝由同页开关控制；`CLAMAV_HOST` / `CLAMAV_PORT` / `CLAMAV_REQUIRED` 环境变量作为兜底。
 6. 附件记录写入失败时会删除已写入的本地文件 / 调用 provider `delete` 清理远端对象，并返回 500，避免孤儿文件。
-7. 同一内容（SHA-256 + 大小）命中已有 `active` 附件时直接复用，不重复落盘、不新建记录；该行为可在后台「设置 → 附件」关闭秒传去重。
+7. 同一内容（SHA-256 + 大小）命中已有 `active` 附件时直接复用，不重复落盘、不新建记录；默认只在本次选择的存储库内查找（秒传范围 `policy`，同时要求后端与策略一致），后台「设置 → 附件」可改为全站跨存储库复用（`all`）或整体关闭（`uploadDedupeEnabled`）。
 
 成功响应 `201`：
 
