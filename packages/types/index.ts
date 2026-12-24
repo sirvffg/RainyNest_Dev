@@ -407,6 +407,12 @@ export interface AdminRouteDef {
   // 收进侧栏某个嵌套折叠项（二级按钮，如内置的「更多」）；该项不存在时按此标题新建一个
   parent?: string;
   hideSidebar?: boolean;
+  /**
+   * 该页面有上传时声明 upload: true：
+   * 宿主会在「设置 → 附件 → 存储 → 插件页面上传」自动列出这个页面，
+   * 可为它单独指定存储库；页面里的上传统一用宿主上传窗口（见 4.17）
+   */
+  upload?: boolean;
   component: () => Promise<{ default: ComponentType }>;
 }
 
@@ -422,6 +428,8 @@ export interface FrontendRouteDef {
   title: string;
   component: () => Promise<{ default: ComponentType }>;
   ssr?: boolean;
+  /** 该页面有上传时声明 upload: true，用于「设置 → 附件 → 存储」按页面指定存储库 */
+  upload?: boolean;
 }
 
 /**
@@ -443,6 +451,8 @@ export interface UcRouteDef {
   permission?: string;
   /** 导航排序，越小越靠前，默认 100 */
   order?: number;
+  /** 该页面有上传时声明 upload: true，用于「设置 → 附件 → 存储」按页面指定存储库 */
+  upload?: boolean;
   component: () => Promise<{ default: ComponentType }> | { default: ComponentType };
 }
 
@@ -479,10 +489,77 @@ export interface AttachmentStorageResult {
   meta?: Record<string, unknown>;
 }
 
+/** 插件存储库类型的配置字段声明：后台新建 / 编辑该类型存储库时渲染表单并保存到策略配置 */
+export interface AttachmentStorageField {
+  key: string;
+  label: string;
+  type?: 'text' | 'password' | 'select' | 'multiselect' | 'number';
+  placeholder?: string;
+  help?: string;
+  required?: boolean;
+  /** 密钥字段：接口只返回空字符串，编辑时留空表示保留原值 */
+  secret?: boolean;
+  options?: { value: string; label: string }[];
+  defaultValue?: string;
+}
+
+/** 上传 / 删除时传入的存储库上下文：管理员为该存储库填写的配置 */
+export interface AttachmentStorageContext {
+  /** 当前存储库的配置（由后台按 fields 表单收集，密钥字段为真实值） */
+  config: Record<string, string>;
+  /** 当前存储库（StoragePolicy）ID */
+  policyId?: string | null;
+}
+
+/** 宿主统一上传窗口的调用参数（window.RNUpload.open） */
+export interface PluginUploadDialogOptions {
+  /** 上传场景：声明了 upload: true 的页面场景 plugin:admin|uc|frontend:<slug>:<path> */
+  scene?: string;
+  title?: string;
+  /** 文件选择 accept，如 image/* */
+  accept?: string;
+  multiple?: boolean;
+  showLibrary?: boolean;
+  showUrlImport?: boolean;
+  folder?: string;
+}
+
+/** 宿主统一上传窗口的返回结果（window.RNUpload.open） */
+export interface PluginUploadDialogResult {
+  ok: boolean;
+  urls: string[];
+  url?: string;
+  error?: string;
+}
+
+declare global {
+  interface Window {
+    /** 宿主注入的统一上传窗口：插件页面必须用它上传，不允许自建上传界面（见 4.17.2） */
+    RNUpload?: {
+      open: (options?: PluginUploadDialogOptions) => Promise<PluginUploadDialogResult>;
+    };
+  }
+}
+
+/**
+ * 插件存储库类型（对应 Halo 的 AttachmentHandler + PolicyTemplate）：
+ * - 可声明 fields 配置表单，管理员在「附件库 → 新建存储库」里选类型并填写；
+ * - upload / delete 会收到该存储库的 config，按配置接入任意 OSS；
+ * - 一个插件可声明多个类型：用 attachmentStorages 数组；旧写法 attachmentStorage 仍兼容。
+ */
 export interface AttachmentStorageProvider {
+  /** 存储后端标识（同一插件内唯一；附件的 storage 字段记录这个值） */
   name: string;
-  upload: (input: AttachmentUploadInput) => Promise<AttachmentStorageResult>;
-  delete?: (urlOrId: string) => Promise<boolean>;
+  /** 存储库类型展示名称（缺省用 name） */
+  label?: string;
+  /** 类型说明（新建存储库时展示） */
+  description?: string;
+  /** 配置字段声明（不声明则不显示配置表单） */
+  fields?: AttachmentStorageField[];
+  upload: (input: AttachmentUploadInput, context?: AttachmentStorageContext) => Promise<AttachmentStorageResult>;
+  delete?: (urlOrId: string, context?: AttachmentStorageContext) => Promise<boolean>;
+  /** 可选配置校验：返回错误文案，通过返回 null */
+  validate?: (config: Record<string, string>) => string | null;
 }
 
 // ── 通知器：接管/增强系统统一通知层（邮件与短信两个通道） ──
@@ -630,7 +707,10 @@ export interface ExtensionHandlers {
   onPageView?: (data: { path: string; ip: string; sessionId?: string }) => void | Promise<void>;
   searchProvider?: SearchProvider;
   apiMiddleware?: ApiMiddlewareDef[];
+  /** 插件存储库类型（单个，兼容旧写法） */
   attachmentStorage?: AttachmentStorageProvider;
+  /** 插件存储库类型（多个；与 attachmentStorage 可同时声明，按 name 去重） */
+  attachmentStorages?: AttachmentStorageProvider[];
   notifier?: PluginNotifier;
 
   // 主题端

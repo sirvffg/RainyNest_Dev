@@ -83,7 +83,7 @@ export default function createPlugin(ctx: PluginContext): ExtensionHandlers {
 | --- | --- |
 | 安装态 | `scripts/plugins/<slug>/` 下的已编译产物 |
 | 源码态 | 插件作者工程中的 `src/`、`plugin.json` 等 |
-| provider 型扩展点 | 宿主只取第一个提供者，如 `searchProvider`、`attachmentStorage`、`notifier` |
+| provider 型扩展点 | 宿主只取第一个提供者，如 `searchProvider`、`notifier`；附件存储用 `attachmentStorage`（单个）或 `attachmentStorages`（多个存储库类型） |
 | 数组型扩展点 | 扩展点值是数组，宿主遍历收集，如 `dashboardWidget`、`customApi` |
 | 函数型扩展点 | 扩展点值是函数，宿主需要调用后取得结果，如 `injectSidebarWidget` |
 | 构建期注册表 | `predev`/`prebuild` 生成的 `lib/theme/generated-templates.ts` |
@@ -1365,25 +1365,53 @@ export default function HomeTemplate({ site, posts }: HomeTemplateProps) {
 { "url": "/uploads/202612/abc123.jpg", "storage": "local" }
 ```
 
-#### 4.17.2 插件里怎么上传
+#### 4.17.2 插件里怎么上传（强制使用宿主的统一上传窗口）
 
-插件后台页面、自定义 HTML 页面、页面小组件都在同源 iframe 内（`allow-same-origin`），直接用 `fetch` 调统一接口即可：
+插件自己创建的后台页面、个人中心页面、前台页面里**不允许自己实现上传界面**（不能写 `<input type="file">` + `fetch('/api/upload')` 的私有上传窗）。一律唤起宿主的统一上传窗口，由用户选择存储库并完成上传：
+
+| 页面类型 | 调用方式 | 上传场景 `scene` |
+| --- | --- | --- |
+| 后台插件页面 / 个人中心页面 / 前台页面（同页） | `await window.RNUpload.open(options)` | `plugin:admin:<slug>:<path>` / `plugin:uc:<slug>:<path>` / `plugin:frontend:<slug>:<path>` |
+| 插件自己的同源 iframe（`allow-same-origin`） | `window.parent.RNUpload.open(options)` 或 `postMessage`（见下） | 同上 |
+| 页面小组件 iframe | 同 iframe 方式 | 同上 |
+
+`options` 支持：`scene`（**必填**，声明了 `upload: true` 的页面场景）、`title`、`accept`（如 `image/*`）、`multiple`、`showLibrary`、`showUrlImport`、`folder`。返回 `{ ok, urls, url, error }`，`urls` 是用户上传 / 从附件库选择的地址列表，`url` 是第一个地址。
+
+React 页面（个人中心 / 前台插件页面）示例：
+
+```tsx
+'use client';
+export default function MyPage() {
+  async function pickCover() {
+    const result = await window.RNUpload.open({ scene: 'plugin:admin:my-plugin:upload-page', accept: 'image/*' });
+    if (!result.ok) return;
+    // result.url 存到插件配置 / 表单字段
+  }
+  return <button type="button" onClick={pickCover}>上传封面</button>;
+}
+```
+
+同源 iframe 里用 `postMessage`（父页面收到后在宿主 `UploadBridge` 里打开上传窗口）：
+
+```js
+const requestId = 'cover-1';
+window.parent.postMessage({ type: 'rn:upload:open', requestId, options: { scene: 'plugin:uc:my-plugin:home', accept: 'image/*' } }, '*');
+window.addEventListener('message', (event) => {
+  if (event.origin !== window.location.origin) return;
+  const data = event.data || {};
+  if (data.type !== 'rn:upload:result' || data.requestId !== requestId) return;
+  if (!data.ok) { alert(data.error || '上传失败'); return; }
+  // data.url / data.urls
+});
+```
+
+后台 `customAdminRoutes` 页面是静态 HTML，按钮可直接用内联事件唤起宿主上传窗口：
 
 ```html
-<input type="file" id="cover" accept="image/*" />
-<script>
-document.getElementById('cover').addEventListener('change', async (e) => {
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
-  const form = new FormData();
-  form.append('file', file);
-  const res = await fetch('/api/upload', { method: 'POST', body: form });
-  const data = await res.json();
-  if (!res.ok) { alert(data.error || '上传失败'); return; }
-  // 把 data.url 存到插件配置 / 插件表 / 表单字段
-});
-</script>
+<button type="button" onclick="window.RNUpload.open({ scene: 'plugin:admin:my-plugin:upload-page', accept: 'image/*' }).then((r) => { if (r.ok) document.getElementById('cover-url').value = r.url; })">上传封面</button>
 ```
+
+上传场景与存储库：页面路由声明 `upload: true` 后，宿主自动在「设置 → 附件 → 存储 → 插件页面上传」列出这个页面，管理员可为它指定默认存储库；打开上传窗口时自动预选该存储库（仍可在窗口里改选）。
 
 服务端处理器（`customApi`）只接收已经上传好的 `url`，不要接收文件流。
 
@@ -1393,12 +1421,14 @@ document.getElementById('cover').addEventListener('change', async (e) => {
 | --- | --- |
 | 在 `customApi` 里处理 `multipart/form-data` 或 `application/octet-stream` | 宿主直接返回 `400 插件不得自建上传接口` |
 | 自建 `/api/plugin/{slug}/upload` 之类的上传路由 | 同上，请求不会到达插件处理器 |
+| 在插件页面里自建上传窗口 / 直接 `<input type="file">` 提交上传接口 | 违反统一上传窗口规范；用户也选不到目标存储库 |
 | 直接写 `data/uploads`、直接调用 OSS/S3 SDK 落盘 | 文件不在附件库，无法做引用检查与一致性删除，违反统一存储策略 |
 | 自行实现图片类型判断、大小限制、文件落盘 | 必须复用宿主统一校验；服务端需要落文件时用 `ctx.upload`（4.17.6） |
 
 #### 4.17.4 存储提供者与删除
 
-- `attachmentStorage` 是统一接口背后的**存储后端**，不是上传入口；至少实现 `upload`，删除时宿主会调用 `delete(url)`。
+- `attachmentStorage` / `attachmentStorages` 是统一接口背后的**存储库类型**（对应 Halo 的 AttachmentHandler + PolicyTemplate），不是上传入口；至少实现 `upload`，删除时宿主会调用 `delete(url, context)`。
+- 声明了 `fields` 配置字段的类型，管理员在「附件库 → 新建存储库」里选类型并填写配置，`upload` / `delete` 的第二个参数会收到 `{ config, policyId }`（6.5.3）。
 - 插件不得自行删除文件或远端对象：后台附件库删除时宿主先扫描引用（文章 / 页面 / 说说 / 评论 / 图库 / 用户头像 / 友链图标），有引用返回 `409`，确认后带 `force=1` 才删，并调用原 provider 的 `delete`。
 - 插件自建素材的清理由管理员在附件库操作，不要在插件里 `unlink` 或直接调用对象存储删除。
 
@@ -1707,7 +1737,7 @@ beforeCommentApprove(comment) {
 | --- | --- | --- | --- |
 | 函数调用后取全部结果 | `fireExtensionPoint` 逐个 `await`，收集非 `undefined` 返回值 | 插件加载顺序 | `onRenderMarkdown`、`injectHead`、`injectFooter` |
 | 函数调用后取第一个 | 逐插件调用，第一个非空结果生效 | 插件加载顺序 | `injectCommentWidget`、`commentEditorReplace`、`commentListItemContentReplace` |
-| 函数调用后取第一个值 | 同 provider 语义 | 插件加载顺序 | `searchProvider`、`attachmentStorage`、`notifier` |
+| 函数调用后取第一个值 | 同 provider 语义 | 插件加载顺序 | `searchProvider`、`notifier` |
 | 数组属性 | 直接遍历，不调用函数 | 插件加载顺序，元素顺序即数组顺序 | `dashboardWidget`、`customApi`、`customAdminRoutes` |
 | 函数返回数组或直接数组 | `collectPluginDefinitions` 两种形态都接受：函数会先被调用，再展开返回值 | 插件加载顺序 | `injectHeaderAction`、`injectCommentField`、`editorCreate`、`commentSubjectRef` |
 | 函数返回数组（组件型） | 收集器显式调用函数取得组件数组 | 插件加载顺序 | `injectSidebarWidget`、`injectPostContent`、`injectSinglePageContent` |
@@ -2398,12 +2428,29 @@ searchProvider: {
 - `builtIn` 字段宿主不使用，仅作标记。
 - 需要自己维护索引；插件没有搜索重建钩子。
 
-#### 6.5.3 `attachmentStorage`
+#### 6.5.3 `attachmentStorage` / `attachmentStorages`（插件存储库类型）
 
-类型：
+插件可以声明一个或多个**存储库类型**（类似 Halo 的存储策略模板 + AttachmentHandler），管理员在「附件库 → 新建存储库」里选择类型、填写配置后即可接入任意 OSS。
+
+类型（`@rainynest/plugin-types@0.12.0` 起）：
 
 ```ts
 attachmentStorage?: AttachmentStorageProvider;
+/** 一个插件声明多个存储库类型时用数组，可与 attachmentStorage 同时声明（按 name 去重） */
+attachmentStorages?: AttachmentStorageProvider[];
+
+interface AttachmentStorageField {
+  key: string;
+  label: string;
+  type?: 'text' | 'password' | 'select' | 'multiselect' | 'number';
+  placeholder?: string;
+  help?: string;
+  required?: boolean;
+  /** 密钥字段：接口只返回空字符串，编辑时留空表示保留原值 */
+  secret?: boolean;
+  options?: { value: string; label: string }[];
+  defaultValue?: string;
+}
 
 interface AttachmentUploadInput {
   filename: string;
@@ -2420,10 +2467,24 @@ interface AttachmentStorageResult {
   meta?: Record<string, unknown>;
 }
 
+/** 上传 / 删除时传入：管理员为该存储库填写的真实配置 */
+interface AttachmentStorageContext {
+  config: Record<string, string>;
+  policyId?: string | null;
+}
+
 interface AttachmentStorageProvider {
   name: string;
-  upload: (input: AttachmentUploadInput) => Promise<AttachmentStorageResult>;
-  delete?: (urlOrId: string) => Promise<boolean>;
+  /** 存储库类型展示名称（缺省用 name） */
+  label?: string;
+  /** 类型说明（新建存储库时展示） */
+  description?: string;
+  /** 配置字段声明：不声明则不显示配置表单（旧写法兼容） */
+  fields?: AttachmentStorageField[];
+  upload: (input: AttachmentUploadInput, context?: AttachmentStorageContext) => Promise<AttachmentStorageResult>;
+  delete?: (urlOrId: string, context?: AttachmentStorageContext) => Promise<boolean>;
+  /** 可选配置校验：返回错误文案，通过返回 null */
+  validate?: (config: Record<string, string>) => string | null;
 }
 ```
 
@@ -2458,21 +2519,38 @@ interface AttachmentStorageProvider {
 
 公开访问：`/uploads/*` 默认公开直读（随机文件名 + `nosniff` + SVG 沙箱 CSP + `noindex`）。防盗链在后台「设置 → 附件」里开启，可配置豁免域名（`cdn.example.com`、`*.example.com`），站点自身域名、logo 与 favicon 始终豁免，无 Referer 的直链与 RSS 阅读器仍放行；环境变量 `UPLOAD_HOTLINK_PROTECTION=1` 会强制开启并让后台开关置灰。私有附件应使用对象存储私有桶与签名 URL，宿主不会对公开图片做登录校验。
 
-示例：
+示例（带配置表单、一个插件声明两种存储库类型）：
 
 ```ts
-attachmentStorage: {
-  name: 's3',
-  async upload({ filename, mimeType, buffer }) {
-    const key = `uploads/${Date.now()}-${filename}`;
-    await s3.putObject({ Bucket: 'blog', Key: key, Body: buffer, ContentType: mimeType });
-    return { url: `https://cdn.example.com/${key}`, id: key, name: filename, size: buffer.byteLength };
+attachmentStorages: [
+  {
+    name: 'my-s3',
+    label: '我的 S3 兼容存储',
+    description: '接入自建 MinIO / S3 兼容 OSS',
+    fields: [
+      { key: 'endpoint', label: 'Endpoint', required: true, placeholder: 'https://s3.example.com' },
+      { key: 'bucket', label: 'Bucket', required: true },
+      { key: 'accessKeyId', label: 'Access Key ID', required: true },
+      { key: 'secretAccessKey', label: 'Secret Access Key', required: true, secret: true },
+      { key: 'publicUrl', label: '公开访问域名', placeholder: 'https://cdn.example.com', help: '留空则用 Endpoint' },
+    ],
+    validate(config) {
+      if (config.endpoint && !/^https?:\/\//.test(config.endpoint)) return 'Endpoint 需以 http(s):// 开头';
+      return null;
+    },
+    async upload({ filename, mimeType, buffer }, context) {
+      const config = context?.config ?? {};
+      const key = `uploads/${Date.now()}-${filename}`;
+      await putObject(config, key, buffer, mimeType);
+      const base = (config.publicUrl || config.endpoint || '').replace(/\/+$/, '');
+      return { url: `${base}/${key}`, id: key, name: filename, size: buffer.byteLength };
+    },
+    async delete(urlOrId, context) {
+      await removeObject(context?.config ?? {}, urlOrId);
+      return true;
+    },
   },
-  async delete(urlOrId) {
-    await s3.deleteObject({ Bucket: 'blog', Key: urlOrId });
-    return true;
-  },
-},
+],
 ```
 
 限制：
@@ -2481,6 +2559,8 @@ attachmentStorage: {
 - 提供者 `delete` 会在物理删除时调用：后台彻底删除、回收站超期清理、生命周期清理都会触发；远端对象必须由写入时的同一个提供者删除。
 - 上传只写入目标存储库对应的提供者，失败直接报错，不会切换到其它提供者或回退本地。
 - `size` 是归一化后的实际字节数；提供者收到的 `buffer` 与附件记录、`size` 完全一致。原始上传体积不单独提供，插件如需自行使用浏览器端的 `file.size`。
+- 声明了 `required` 配置字段的存储库类型不会自动建库，需要管理员在「附件库 → 新建存储库」里填写配置后创建；未声明配置字段的旧写法仍会按旧行为自动建一个默认库。
+- 同一插件多个类型用 `name` 区分；不同插件同名时附件的 `storage` 记录的是 `name`，实际按存储库（`policyId`）区分配置。
 
 #### 6.5.4 `notifier`
 
@@ -3462,6 +3542,8 @@ interface AdminRouteDef {
   group?: string;
   parent?: string;
   hideSidebar?: boolean;
+  /** 该页面有上传时声明 upload: true：自动出现在「设置 → 附件 → 存储 → 插件页面上传」 */
+  upload?: boolean;
   component: () => Promise<{ default: ComponentType }>;
 }
 
@@ -3500,6 +3582,7 @@ interface AdminNestedNavDef {
 - 导航图标固定为 Puzzle，`icon` 不生效。
 - `hideSidebar` 被解析但不生效，侧栏仍显示。
 - 后台布局只校验登录，没有路由级权限；页面内的敏感操作需自行鉴权。
+- 页面有上传时声明 `upload: true`：宿主自动在「设置 → 附件 → 存储 → 插件页面上传」列出该页面，可为它指定默认存储库；上传场景固定为 `plugin:admin:<slug>:<path>`，统一用宿主上传窗口（4.17.2）。
 
 示例：
 
@@ -3565,6 +3648,8 @@ interface FrontendRouteDef {
   title: string;
   component: () => Promise<{ default: ComponentType }>;
   ssr?: boolean;
+  /** 该页面有上传时声明 upload: true：自动出现在「设置 → 附件 → 存储 → 插件页面上传」 */
+  upload?: boolean;
 }
 ```
 
@@ -3586,6 +3671,7 @@ interface FrontendRouteDef {
 - `title` 当前不参与页面标题生成。
 - `ssr` 被解析但不生效，始终按服务端组件渲染。
 - 未匹配时 `notFound()`。
+- 页面有上传时声明 `upload: true`：宿主自动在「设置 → 附件 → 存储 → 插件页面上传」列出该页面，可为它指定默认存储库；上传场景固定为 `plugin:frontend:<slug>:<path>`，统一用宿主上传窗口（4.17.2）。
 
 示例：
 
@@ -3627,6 +3713,8 @@ interface UcRouteDef {
   permission?: string;
   /** 导航排序，越小越靠前，默认 100 */
   order?: number;
+  /** 页面有上传时声明 upload: true：自动出现在「设置 → 附件 → 存储 → 插件页面上传」 */
+  upload?: boolean;
   component: () => Promise<{ default: ComponentType }> | { default: ComponentType };
 }
 ```
@@ -3671,6 +3759,8 @@ return {
 ```
 
 访问地址：`/uc/p/reading-time/stats`。
+
+页面有上传时：在路由里声明 `upload: true`，宿主自动在「设置 → 附件 → 存储 → 插件页面上传」列出该页面，管理员可为它指定默认存储库；上传场景固定为 `plugin:uc:<slug>:<path>`，页面里的上传必须调用宿主统一上传窗口 `window.RNUpload.open({ scene: 'plugin:uc:reading-time:stats', ... })`（4.17.2），不允许自建上传界面。
 
 注意：
 
@@ -5487,7 +5577,7 @@ npm run pack
 | 11 | `onPageView` | 函数 | 访问统计 | `app/api/analytics/pv/route.ts` |
 | 12 | `searchProvider` | 对象 | 搜索 | `lib/search/default-provider.ts` |
 | 13 | `apiMiddleware` | 数组 | 8 个核心 API | `lib/plugin/api-gate.ts` |
-| 14 | `attachmentStorage` | 对象 | 附件/评论图片上传 | `lib/upload/service.ts` |
+| 14 | `attachmentStorage` / `attachmentStorages` | 对象 / 数组 | 插件存储库类型（接入其它 OSS） | `lib/plugin/engine.ts`、`lib/upload/service.ts` |
 | 15 | `notifier` | 对象 | 邮件 | `lib/mailer.ts` |
 | 16 | `providesTemplates` | 数组 | 模板声明 | `engine.ts` `getProvidedTemplates` |
 | 17 | `injectSidebarWidget` | 函数 | 前台侧栏 | `components/layout/Sidebar.tsx` |
