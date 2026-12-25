@@ -154,6 +154,29 @@ export interface PluginContext {
   pageWidgets: PluginPageWidgetApi;
   /** 服务端统一上传（0.11.0 起支持）：走与 /api/upload 相同的校验、存储与落库链路 */
   upload: PluginUploadApi;
+  /**
+   * 附件上传场景注册（0.13.0 起支持）：插件必须在 index 里主动登记，
+   * 登记后才出现在「设置 → 附件 → 存储 → 插件页面上传」。
+   * 插件只要有存储提供者（attachmentStorage/attachmentStorages）或声明了 upload:true 的页面，
+   * 就必须至少注册一个场景，否则宿主拒绝加载该插件。
+   */
+  attachmentScenes: PluginAttachmentScenesApi;
+}
+
+// ═══════════════ 附件上传场景注册 ═══════════════
+
+export interface PluginAttachmentSceneInput {
+  /** 完整场景标识：plugin:admin|uc|frontend:<插件slug>:<路径> */
+  scene: string;
+  /** 设置页展示名称 */
+  label: string;
+  description?: string;
+  /** 页面入口地址（可选） */
+  href?: string;
+}
+
+export interface PluginAttachmentScenesApi {
+  register: (meta: PluginAttachmentSceneInput) => void;
 }
 
 // ═══════════════ 统一上传（服务端） ═══════════════
@@ -513,7 +536,11 @@ export interface AttachmentStorageContext {
 
 /** 宿主统一上传窗口的调用参数（window.RNUpload.open） */
 export interface PluginUploadDialogOptions {
-  /** 上传场景：声明了 upload: true 的页面场景 plugin:admin|uc|frontend:<slug>:<path> */
+  /**
+   * 上传场景：声明了 upload: true 的页面场景 plugin:admin|uc|frontend:<slug>:<path>
+   * - plugin:admin / plugin:uc：弹出统一上传窗口，可选存储库
+   * - plugin:frontend：不弹选择窗口，直接弹出系统文件选择框并上传到设置里为该场景指定的存储库
+   */
   scene?: string;
   title?: string;
   /** 文件选择 accept，如 image/* */

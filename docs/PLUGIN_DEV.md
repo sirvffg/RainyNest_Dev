@@ -1365,9 +1365,9 @@ export default function HomeTemplate({ site, posts }: HomeTemplateProps) {
 { "url": "/uploads/202612/abc123.jpg", "storage": "local" }
 ```
 
-#### 4.17.2 插件里怎么上传（强制使用宿主的统一上传窗口）
+#### 4.17.2 插件里怎么上传（强制使用宿主的统一上传桥）
 
-插件自己创建的后台页面、个人中心页面、前台页面里**不允许自己实现上传界面**（不能写 `<input type="file">` + `fetch('/api/upload')` 的私有上传窗）。一律唤起宿主的统一上传窗口，由用户选择存储库并完成上传：
+插件自己创建的后台页面、个人中心页面、前台页面里**不允许自己实现上传界面**（不能写 `<input type="file">` + `fetch('/api/upload')` 的私有上传窗）。一律通过宿主的统一上传桥 `window.RNUpload.open` 上传：
 
 | 页面类型 | 调用方式 | 上传场景 `scene` |
 | --- | --- | --- |
@@ -1375,7 +1375,12 @@ export default function HomeTemplate({ site, posts }: HomeTemplateProps) {
 | 插件自己的同源 iframe（`allow-same-origin`） | `window.parent.RNUpload.open(options)` 或 `postMessage`（见下） | 同上 |
 | 页面小组件 iframe | 同 iframe 方式 | 同上 |
 
-`options` 支持：`scene`（**必填**，声明了 `upload: true` 的页面场景）、`title`、`accept`（如 `image/*`）、`multiple`、`showLibrary`、`showUrlImport`、`folder`。返回 `{ ok, urls, url, error }`，`urls` 是用户上传 / 从附件库选择的地址列表，`url` 是第一个地址。
+交互差异（宿主按当前所在端决定，插件调用方式不变）：
+
+- **后台 / 个人中心**：唤起宿主统一上传窗口，可选存储库、本地上传、从附件库选择、URL 下载
+- **前台站点**（`plugin:frontend:*` 以及前台页面小组件等所有前台调用）：**不显示选择窗口**，直接弹出系统文件选择框，上传到「设置 → 附件 → 存储」里为该场景指定的存储库（未指定则按存储库优先级选）；系统自己的前台上传同样走直接选文件
+
+`options` 支持：`scene`（**必填**，声明了 `upload: true` 的页面场景）、`title`、`accept`（如 `image/*`）、`multiple`、`showLibrary`、`showUrlImport`、`folder`（前台直传时只使用 `scene` / `accept` / `multiple` / `folder`）。返回 `{ ok, urls, url, error }`，`urls` 是用户上传 / 从附件库选择的地址列表，`url` 是第一个地址。
 
 React 页面（个人中心 / 前台插件页面）示例：
 
@@ -1411,7 +1416,25 @@ window.addEventListener('message', (event) => {
 <button type="button" onclick="window.RNUpload.open({ scene: 'plugin:admin:my-plugin:upload-page', accept: 'image/*' }).then((r) => { if (r.ok) document.getElementById('cover-url').value = r.url; })">上传封面</button>
 ```
 
-上传场景与存储库：页面路由声明 `upload: true` 后，宿主自动在「设置 → 附件 → 存储 → 插件页面上传」列出这个页面，管理员可为它指定默认存储库；打开上传窗口时自动预选该存储库（仍可在窗口里改选）。
+上传场景与存储库：上传场景必须由插件在 `index.ts` 里调用 `ctx.attachmentScenes.register` **自己注册**，宿主只在「设置 → 附件 → 存储 → 插件页面上传」展示已注册的场景（不再按路由 `upload: true` 自动扫描列出）：
+
+```ts
+ctx.attachmentScenes.register({
+  scene: 'plugin:admin:my-plugin:upload-page',
+  label: '我的插件后台上传页',
+  description: '可选说明',
+  href: '/console/plugin-ext/my-plugin/upload-page',
+});
+```
+
+**强制注册**：插件只要声明了存储提供者（`attachmentStorage` / `attachmentStorages`）或任一 `upload: true` 的页面路由，就必须调用 `ctx.attachmentScenes.register` 注册至少一个场景；否则宿主启动时直接拒绝加载该插件并报错。`scene` 必须形如 `plugin:admin|uc|frontend:<当前插件slug>:<path>`，用别的 slug 注册也会失败。
+
+管理员注册后可在设置页为该页面指定默认存储库：
+
+- `plugin:admin:*` / `plugin:uc:*`：打开统一上传窗口，自动预选该存储库（仍可在窗口里改选）
+- `plugin:frontend:*`：**不显示选择窗口**，`RNUpload.open` 直接弹出系统文件选择框并把文件上传到设置里为该场景指定的存储库（未指定则按存储库优先级选）；返回结构不变。前台站点的上传（含系统上传与其他前台调用）全部为直接选文件，不提供存储库选择界面
+
+⚠️ 前台场景必须由用户点击事件同步调用 `RNUpload.open`（中间不要 `await` 其他异步操作），否则浏览器会拦截文件选择框。
 
 服务端处理器（`customApi`）只接收已经上传好的 `url`，不要接收文件流。
 
@@ -2560,6 +2583,7 @@ attachmentStorages: [
 - 上传只写入目标存储库对应的提供者，失败直接报错，不会切换到其它提供者或回退本地。
 - `size` 是归一化后的实际字节数；提供者收到的 `buffer` 与附件记录、`size` 完全一致。原始上传体积不单独提供，插件如需自行使用浏览器端的 `file.size`。
 - 声明了 `required` 配置字段的存储库类型不会自动建库，需要管理员在「附件库 → 新建存储库」里填写配置后创建；未声明配置字段的旧写法仍会按旧行为自动建一个默认库。
+- 插件只要声明了 `attachmentStorage` / `attachmentStorages`，就必须同时调用 `ctx.attachmentScenes.register` 注册至少一个附件场景，否则宿主启动时拒绝加载该插件（设置页也只展示插件主动注册的场景）。
 - 同一插件多个类型用 `name` 区分；不同插件同名时附件的 `storage` 记录的是 `name`，实际按存储库（`policyId`）区分配置。
 
 #### 6.5.4 `notifier`
@@ -3542,7 +3566,7 @@ interface AdminRouteDef {
   group?: string;
   parent?: string;
   hideSidebar?: boolean;
-  /** 该页面有上传时声明 upload: true：自动出现在「设置 → 附件 → 存储 → 插件页面上传」 */
+  /** 该页面有上传时声明 upload: true（必须同时用 ctx.attachmentScenes.register 注册场景，否则插件拒绝加载） */
   upload?: boolean;
   component: () => Promise<{ default: ComponentType }>;
 }
@@ -3582,7 +3606,7 @@ interface AdminNestedNavDef {
 - 导航图标固定为 Puzzle，`icon` 不生效。
 - `hideSidebar` 被解析但不生效，侧栏仍显示。
 - 后台布局只校验登录，没有路由级权限；页面内的敏感操作需自行鉴权。
-- 页面有上传时声明 `upload: true`：宿主自动在「设置 → 附件 → 存储 → 插件页面上传」列出该页面，可为它指定默认存储库；上传场景固定为 `plugin:admin:<slug>:<path>`，统一用宿主上传窗口（4.17.2）。
+- 页面有上传时声明 `upload: true`，并在 `index.ts` 里调用 `ctx.attachmentScenes.register({ scene: 'plugin:admin:<slug>:<path>', label: '...' })` 自己注册场景（未注册时插件拒绝加载）；注册后会出现在「设置 → 附件 → 存储 → 插件页面上传」，统一用宿主上传窗口 `window.RNUpload.open(...)`（4.17.2，后台场景会弹出存储库选择窗口）。
 
 示例：
 
@@ -3648,7 +3672,7 @@ interface FrontendRouteDef {
   title: string;
   component: () => Promise<{ default: ComponentType }>;
   ssr?: boolean;
-  /** 该页面有上传时声明 upload: true：自动出现在「设置 → 附件 → 存储 → 插件页面上传」 */
+  /** 该页面有上传时声明 upload: true（必须同时用 ctx.attachmentScenes.register 注册场景） */
   upload?: boolean;
 }
 ```
@@ -3671,7 +3695,7 @@ interface FrontendRouteDef {
 - `title` 当前不参与页面标题生成。
 - `ssr` 被解析但不生效，始终按服务端组件渲染。
 - 未匹配时 `notFound()`。
-- 页面有上传时声明 `upload: true`：宿主自动在「设置 → 附件 → 存储 → 插件页面上传」列出该页面，可为它指定默认存储库；上传场景固定为 `plugin:frontend:<slug>:<path>`，统一用宿主上传窗口（4.17.2）。
+- 页面有上传时声明 `upload: true`，并调用 `ctx.attachmentScenes.register({ scene: 'plugin:frontend:<slug>:<path>', label: '...' })` 注册场景（未注册时插件拒绝加载）；注册后出现在「设置 → 附件 → 存储 → 插件页面上传」。前台页面的上传必须调用 `window.RNUpload.open({ scene: 'plugin:frontend:<slug>:<path>', ... })`：不弹选择窗口，直接弹出文件选择框并上传到设置里为该场景指定的存储库（4.17.2）。
 
 示例：
 
@@ -3713,7 +3737,7 @@ interface UcRouteDef {
   permission?: string;
   /** 导航排序，越小越靠前，默认 100 */
   order?: number;
-  /** 页面有上传时声明 upload: true：自动出现在「设置 → 附件 → 存储 → 插件页面上传」 */
+  /** 页面有上传时声明 upload: true（必须同时用 ctx.attachmentScenes.register 注册场景） */
   upload?: boolean;
   component: () => Promise<{ default: ComponentType }> | { default: ComponentType };
 }
@@ -3760,7 +3784,7 @@ return {
 
 访问地址：`/uc/p/reading-time/stats`。
 
-页面有上传时：在路由里声明 `upload: true`，宿主自动在「设置 → 附件 → 存储 → 插件页面上传」列出该页面，管理员可为它指定默认存储库；上传场景固定为 `plugin:uc:<slug>:<path>`，页面里的上传必须调用宿主统一上传窗口 `window.RNUpload.open({ scene: 'plugin:uc:reading-time:stats', ... })`（4.17.2），不允许自建上传界面。
+页面有上传时：在路由里声明 `upload: true`，并在 `index.ts` 里调用 `ctx.attachmentScenes.register({ scene: 'plugin:uc:<slug>:<path>', label: '...' })` 注册场景（未注册时插件拒绝加载）；注册后会出现在「设置 → 附件 → 存储 → 插件页面上传」，页面里的上传必须调用宿主统一上传窗口 `window.RNUpload.open({ scene: 'plugin:uc:reading-time:stats', ... })`（4.17.2，个人中心场景会弹出存储库选择窗口），不允许自建上传界面。
 
 注意：
 
