@@ -1375,9 +1375,10 @@ export default function HomeTemplate({ site, posts }: HomeTemplateProps) {
 | 插件自己的同源 iframe（`allow-same-origin`） | `window.parent.RNUpload.open(options)` 或 `postMessage`（见下） | 同上 |
 | 页面小组件 iframe | 同 iframe 方式 | 同上 |
 
-交互差异（宿主按当前所在端决定，插件调用方式不变）：
+交互差异（宿主按当前所在端与权限决定，插件调用方式不变）：
 
-- **后台 / 个人中心**：唤起宿主统一上传窗口，可选存储库、本地上传、从附件库选择、URL 下载
+- **后台 / 个人中心（管理员、超管等有 `photo:upload` 权限的账号）**：唤起宿主统一上传窗口，可选存储库、本地上传、从附件库选择、URL 下载
+- **访客用户权限（无 `photo:upload` 权限的普通登录用户，含访客用户角色）**：**不显示选择窗口**，直接弹出系统文件选择框，选完直接上传到统一接口，不展示存储库选择界面；系统自己的同权限上传（如个人中心头像）同样直接选文件
 - **前台站点**（`plugin:frontend:*` 以及前台页面小组件等所有前台调用）：**不显示选择窗口**，直接弹出系统文件选择框，上传到「设置 → 附件 → 存储」里为该场景指定的存储库（未指定则按存储库优先级选）；系统自己的前台上传同样走直接选文件
 
 `options` 支持：`scene`（**必填**，声明了 `upload: true` 的页面场景）、`title`、`accept`（如 `image/*`）、`multiple`、`showLibrary`、`showUrlImport`、`folder`（前台直传时只使用 `scene` / `accept` / `multiple` / `folder`）。返回 `{ ok, urls, url, error }`，`urls` 是用户上传 / 从附件库选择的地址列表，`url` 是第一个地址。
