@@ -99,6 +99,21 @@ customAdminRoutes: [
 ```
 
 - `parent` 指定的嵌套项不存在时，宿主按该标题在目标分组内新建
+- 带 `path` 的 `AdminRouteDef` 也可以写 `children`：父菜单自身可点击跳转 同时支持展开子菜单（Halo 风格）
+
+```ts
+{
+  path: 'tools',
+  title: '工具箱',
+  group: '工具',
+  component: () => import('./admin.js'),
+  children: [
+    { path: 'logs', title: '日志', component: () => import('./admin.js') },
+    { path: 'check', title: '检查', component: () => import('./admin.js') },
+  ],
+}
+```
+
 - `AdminNestedNavDef` 只支持一层子菜单，子项必须是带 `path` 的 `AdminRouteDef`
 - 菜单只是入口，按钮触发的写操作仍须在插件自己的服务端接口校验权限
 

@@ -391,6 +391,10 @@ export interface AdminRouteDef {
      * 可为它单独指定存储库；页面里的上传统一用宿主上传窗口（见 4.17）
      */
     upload?: boolean;
+    /**
+     * 可选的一层子菜单：配置后父菜单自身可点击跳转，同时支持展开子项（Halo 风格）
+     */
+    children?: AdminRouteDef[];
     component: () => Promise<{
         default: ComponentType;
     }>;

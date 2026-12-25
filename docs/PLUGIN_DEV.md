@@ -3568,6 +3568,8 @@ interface AdminRouteDef {
   hideSidebar?: boolean;
   /** 该页面有上传时声明 upload: true（必须同时用 ctx.attachmentScenes.register 注册场景，否则插件拒绝加载） */
   upload?: boolean;
+  /** 可选的一层子菜单：配置后父菜单自身可点击跳转 同时支持展开子项（Halo 风格） */
+  children?: AdminRouteDef[];
   component: () => Promise<{ default: ComponentType }>;
 }
 
@@ -3601,7 +3603,8 @@ interface AdminNestedNavDef {
   - 同名嵌套项不存在时，宿主在目标分组里按 `parent` 标题新建一个（如 `parent: '我的工具'`）。
   - 不写 `group` 时先在整个侧栏里找同名嵌套项，找不到才进“插件”分组。
   - 想自建嵌套项并一次塞多个入口，用 `AdminNestedNavDef`：`{ title, group, children: AdminRouteDef[] }`，同名的会被合并。
-  - 嵌套只支持一层：`children` 里的条目必须带 `path`，不能再套 `children`。
+  - 想让父菜单自身也能点击跳转并同时展开子菜单（Halo 风格），直接在带 `path` 的 `AdminRouteDef` 上写 `children`：点击父菜单标题跳转到父页面 点击右侧箭头展开/收起子菜单；`children` 同样会注册可访问的页面路由。
+  - 嵌套只支持一层：`children` 里的条目不能再套 `children`。
   - 嵌套项不再显示拼图图标以外的自定义图标，`icon` 不生效。
 - 导航图标固定为 Puzzle，`icon` 不生效。
 - `hideSidebar` 被解析但不生效，侧栏仍显示。
