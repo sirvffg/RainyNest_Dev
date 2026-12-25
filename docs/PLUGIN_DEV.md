@@ -787,6 +787,8 @@ export interface PluginContext {
   ip: PluginIpApi;            // 0.4.0 起：IP 归属地（本地离线库）
   captcha: PluginCaptchaApi;  // 0.6.0 起：全站通用人机验证（登记场景 / 签发 / 校验）
   notify: PluginNotifyApi;    // 0.7.0 起：统一通知（登记自己的邮件模板 / 走统一接口发通知）
+  attachmentScenes: PluginAttachmentScenesApi; // 0.10.0 起：登记后台上传场景
+  authProviders: PluginAuthProvidersApi;       // 0.14.0 起：声明插件登录方式（表单 / OAuth2）
 }
 ```
 
@@ -806,6 +808,7 @@ export interface PluginContext {
 | `events` | 订阅事件：`on`（返回取消函数）、`once`（自动移除）、`off`；仅能清理本插件注册的监听 |
 | `emojis` | 评论动态表情库只读接口（0.3.8 起）：`listLibraries` / `listEmojis` / `resolve`，详见 4.11 |
 | `notify` | 统一通知（0.7.0 起）：`registerTemplate` 登记邮件模板、`send` 走统一接口发送并落通知记录，详见 4.14 |
+| `authProviders` | 插件登录方式（0.14.0 起）：`register(def)` 声明表单或 OAuth2 登录方式，启用/配置/登录/绑定由宿主统一处理，详见 4.18 |
 
 `pluginDb` 使用 `Proxy`，只有访问属性时才调用 `getPluginDb(slug)`。因此不使用数据库的插件不会生成空 `.db` 文件。
 
@@ -1491,6 +1494,125 @@ await ctx.upload.upload(
 > 层级约定：`ctx.upload` 仅面向插件；宿主内部代码（接口、定时任务、系统功能）一律直接调用 `lib/upload/service.ts` 的 `storeUpload`，不得反过来调用 `ctx.upload`；插件也不得直接 import 宿主 `lib` 代码。
 >
 > 该能力需要 `@rainynest/plugin-types@0.11.0` 及以上版本；`onProgress` 需要 `0.11.1` 及以上。
+
+### 4.18 插件登录方式（`ctx.authProviders`）
+
+插件无需自建登录页或自行签发会话：在 `index.ts` 里调用 `ctx.authProviders.register(def)` 声明登录方式，宿主自动把它接入「后台 → 身份认证」的配置页、登录页、个人中心绑定与账号体系。
+
+#### 4.18.1 两种类型
+
+| 类型 | `group` | 插件必须提供 | 宿主负责 |
+| --- | --- | --- | --- |
+| OAuth2 第三方登录 | `'oauth2'`（默认） | `authorize(ctx)` 返回第三方授权地址；`exchange(ctx)` 用 `code` 换 `{ id, name?, email?, image?, raw? }` | `/api/auth/plugin/<slug>/<key>/start` 与 `/callback` 路由、一次性 state、config 注入、资料归一化、绑定冲突检查、登录票据、头像回退 |
+| 表单登录（类似 LDAP） | `'form'` | `verify({ fields, config, action })` 返回同一资料对象或 `null`；`loginFields` 声明用户在登录页/绑定页填写的字段 | 渲染登录表单、`plugin-login` 凭据、人机验证、双重验证、注册策略、账号解析与绑定 |
+
+#### 4.18.2 声明示例
+
+```ts
+export default function register(ctx: PluginContext, handlers: ExtensionHandlers) {
+  ctx.authProviders.register({
+    key: 'corp-sso',              // 小写字母开头 仅小写字母/数字/横线 2-30 位 插件内唯一
+    title: '公司统一登录',
+    description: '使用公司账号登录',
+    logo: '/api/plugin/<your-slug>/assets/logo.svg',
+    group: 'oauth2',
+    supportsBinding: true,       // 允许个人中心绑定
+    autoCreate: false,           // 首次登录是否自动建号（默认 false；只会给注册默认角色 不会给管理员）
+    fields: [                    // 后台配置页自动渲染 密钥字段脱敏保存
+      { key: 'clientId', label: 'Client ID', required: true },
+      { key: 'clientSecret', label: 'Client Secret', type: 'password', required: true },
+      { key: 'issuer', label: '服务地址', required: true, placeholder: 'https://sso.example.com' },
+    ],
+    async authorize({ config, redirectUri, state }) {
+      const url = new URL(`${config.issuer}/oauth/authorize`);
+      url.searchParams.set('client_id', config.clientId);
+      url.searchParams.set('redirect_uri', redirectUri);
+      url.searchParams.set('response_type', 'code');
+      url.searchParams.set('state', state);
+      return url.toString();     // 必须是 http(s) 地址
+    },
+    async exchange({ config, code, redirectUri, params }) {
+      // 用 code 换取用户信息 自行处理 token 请求与异常；返回归一化资料
+      const tokenRes = await fetch(`${config.issuer}/oauth/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: redirectUri,
+          client_id: config.clientId,
+          client_secret: config.clientSecret,
+        }),
+      });
+      const token = await tokenRes.json();
+      const infoRes = await fetch(`${config.issuer}/oauth/userinfo`, {
+        headers: { Authorization: `Bearer ${token.access_token}` },
+      });
+      const info = await infoRes.json();
+      return { id: String(info.sub), name: info.name, email: info.email, image: info.picture, raw: info };
+    },
+  });
+}
+```
+
+表单登录方式（`group: 'form'`）示例：
+
+```ts
+ctx.authProviders.register({
+  key: 'corp-ldap',
+  title: '企业账号',
+  group: 'form',
+  supportsBinding: true,
+  fields: [
+    { key: 'endpoint', label: '认证服务地址', required: true },
+    { key: 'apiKey', label: '服务密钥', type: 'password', required: true },
+  ],
+  loginFields: [
+    { key: 'username', label: '账号', required: true },
+    { key: 'password', label: '密码', type: 'password', required: true },
+  ],
+  async verify({ fields, config, action }) {
+    const res = await fetch(`${config.endpoint}/verify`, { /* 携带 fields 与 config.apiKey */ });
+    if (!res.ok) return null; // null 表示验证失败
+    const info = await res.json();
+    return { id: String(info.id), name: info.name, email: info.email, image: info.avatar, raw: info };
+  },
+});
+```
+
+OAuth2 回调地址固定为 `<站点地址>/api/auth/plugin/<插件slug>/<方式key>/callback`，可在后台该方式的配置页复制；第三方平台只需登记这一个地址。
+
+#### 4.18.3 账号解析、绑定与头像
+
+- 归一化资料必须包含非空字符串 `id`（该登录方式下的唯一用户标识）；`name` / `email` / `image` / `unionId` 可选。
+- 登录时宿主按固定顺序解析本地账号：**已绑定 Identity → 同邮箱本地账号自动绑定（该本地账号尚未绑定此方式时）→ `autoCreate: true` 且资料带邮箱时按站点注册默认角色自动建号**；都未命中则登录失败并提示先登录本地账号绑定。
+- Identity 的 `provider` 固定为 `PLUGIN_<SLUG>_<KEY>`（全大写下划线），`profileData` 保存资料快照（宿主自动剔除 `access_token` 等令牌字段，120KB 截断）；资料中的头像会参与站点头像回退（未配置头像时使用绑定账号头像）。
+- `supportsBinding: true` 时：OAuth2 方式在个人中心通过 `/api/auth/plugin/<slug>/<key>/start?bind=1` 绑定；表单方式在个人中心填写 `loginFields` 后提交到宿主 `POST /api/profile/identities/plugin`（宿主调用 `verify({ action: 'bind' })`）。解绑统一走 `/api/profile/social-bindings?provider=plugin:<slug>:<key>`。同一用户同一方式仅保留一个绑定，已被其他本地账号绑定的身份返回冲突。
+- 登录方式 ID（登录设备记录的登录方式）为 `plugin:<slug>:<key>`；双重验证通过后附加 `+email` / `+sms` / `+authenticator`。
+
+#### 4.18.4 后台配置与启用
+
+- 插件加载并注册后，后台「身份认证」页出现「插件认证」分组，点击进入 `<后台>/console/users/auth-providers/plugin/<slug>/<key>` 配置页；`fields` 渲染为表单，`type: 'password'` 或 `secret: true` 的字段脱敏保存，留空保存表示保留旧值。
+- 启用状态、优先级（数字越小越靠前）与配置值由宿主保存在数据库表 `PluginAuthProviderState`；**必填字段未填齐时不能启用**，未启用或未就绪的方式不会出现在登录页和个人中心绑定列表（已绑定的仍可在个人中心解绑）。
+- 后台读写接口：`PUT/PATCH /api/console/plugin-auth-providers/<slug>/<key>`，请求体 `{ enabled?, priority?, config?: { 字段key: 值 } }`，服务端校验 `settings:update` 权限（`*` 或 `settings:update`）。
+- 插件停用 / 热重载时注册表会清空；卸载时宿主清理该插件的登录方式状态与配置。
+
+#### 4.18.5 安全约束（强制）
+
+- 插件**不得**自行签发 NextAuth 会话、设置认证 Cookie、直接写 `Identity` 表、绕过宿主登录流程；`authorize` 返回地址必须是 `http(s)`，`exchange` / `verify` 在服务端执行，异常与空返回按登录失败处理。
+- 表单登录仍然强制经过宿主的人机验证弹窗与登录双重验证；`verify` 失败返回 `null` 即可，不要自行实现验证码（人机验证规则见 4.13）。
+- `exchange` / `verify` 中访问第三方接口请自行处理超时与错误，不要把 `clientSecret`、`apiKey` 等配置或令牌打印到日志、返回给前端，也不要塞进 `raw`（宿主会剔除常见令牌字段，但原始资料应尽量只保留展示所需字段）。
+- 登录方式启用后出现在前台登录页；前台登录入口不提供任何存储库或后台配置信息，登录按钮只展示 `title` / `description` / `logo`。
+
+#### 4.18.6 登录流程时序（OAuth2）
+
+1. 用户点击登录页按钮 → 浏览器跳转 `GET /api/auth/plugin/<slug>/<key>/start?callbackUrl=...`。
+2. 宿主校验插件已加载、方式已启用且配置齐全 → 生成一次性 state（10 分钟有效，防 CSRF；绑定模式还会记录当前用户 ID）→ 调用插件 `authorize({ config, redirectUri, state, requestUrl })` → 302 到第三方。
+3. 第三方回调 `GET /api/auth/plugin/<slug>/<key>/callback?code=...&state=...` → 宿主校验并消费 state → 调用插件 `exchange({ config, code, redirectUri, state, params, requestUrl })`。
+4. 宿主归一化资料：绑定模式写入/替换 Identity 并回到个人中心；登录模式签发一次性桥接票据（60 秒），重定向到 `/signin/social-bridge?ticket=...`，由宿主 `social-bridge` 凭据完成本地账号解析、双重验证与 NextAuth 会话签发。
+5. 解析失败 / 用户取消授权 / state 过期等会带错误码跳回登录页提示，不会泄露配置或第三方错误详情。
+
+> 该能力需要 `@rainynest/plugin-types@0.14.0` 及以上版本。
 
 ## 5. 生命周期钩子
 本章只列 `ExtensionHandlers` 中真实存在的生命周期函数。其余扩展点见第 6 章。

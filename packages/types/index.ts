@@ -161,6 +161,116 @@ export interface PluginContext {
    * 就必须至少注册一个场景，否则宿主拒绝加载该插件。
    */
   attachmentScenes: PluginAttachmentScenesApi;
+  /**
+   * 登录方式注册（0.13.0 起支持）：插件在 index 里主动登记自己提供的登录方式，
+   * 登记后出现在「后台 → 身份认证」与登录页；启用状态、配置表单、会话签发、账号绑定
+   * 均由宿主统一处理，插件只提供配置字段声明与授权/校验回调。
+   */
+  authProviders: PluginAuthProvidersApi;
+}
+
+// ═══════════════ 插件登录方式（0.13.0 起支持） ═══════════════
+
+/** 登录方式配置字段（后台配置页渲染） */
+export interface PluginAuthProviderField {
+  key: string;
+  label: string;
+  /** 字段类型：默认 text；password 与 secret:true 等同 后台脱敏保存 */
+  type?: 'text' | 'password' | 'textarea' | 'select' | 'switch';
+  placeholder?: string;
+  hint?: string;
+  /** 必填：留空时该登录方式视为未配置 登录页不展示且不可启用 */
+  required?: boolean;
+  /** 密钥字段：后台不下发原值 留空保存表示保留旧值 */
+  secret?: boolean;
+  defaultValue?: string;
+  options?: Array<{ value: string; label: string }>;
+}
+
+/** 表单登录方式在登录页 / 绑定页展示的输入字段 */
+export interface PluginAuthLoginField {
+  key: string;
+  label: string;
+  type?: 'text' | 'password';
+  placeholder?: string;
+  required?: boolean;
+  defaultValue?: string;
+}
+
+/** 插件返回给宿主的归一化用户资料 */
+export interface PluginAuthProviderProfile {
+  /** 该登录方式下的唯一用户标识（必填） */
+  id: string;
+  name?: string;
+  email?: string;
+  image?: string;
+  unionId?: string;
+  /** 平台返回的原始用户信息快照（宿主脱敏令牌后存档 用于绑定展示与头像回退） */
+  raw?: Record<string, unknown>;
+}
+
+/** OAuth2 回调上下文：配置值 + 宿主生成的回调地址与 state */
+export interface PluginAuthOAuthContext {
+  config: Record<string, string>;
+  redirectUri: string;
+  state: string;
+  requestUrl: string;
+}
+
+/** OAuth2 exchange 上下文 */
+export interface PluginAuthExchangeContext extends PluginAuthOAuthContext {
+  code: string;
+  /** 回调查询参数（含 code / state 之外平台附加参数） */
+  params: Record<string, string>;
+}
+
+/** 表单登录 / 绑定校验上下文 */
+export interface PluginAuthVerifyContext {
+  /** 登录页或绑定页用户填写的字段值 */
+  fields: Record<string, string>;
+  config: Record<string, string>;
+  /** login：登录校验；bind：已登录用户绑定校验 */
+  action: 'login' | 'bind';
+}
+
+/**
+ * 插件登录方式声明。
+ * - group=oauth2：必须提供 authorize 与 exchange；宿主提供 /start、/callback 路由并处理 state、ticket、绑定与注册策略
+ * - group=form：必须提供 verify 与 loginFields；宿主渲染登录表单并通过 plugin-login 凭据完成登录
+ * 插件不能自行签发会话、写入 Identity 表或绕过宿主注册 / 双重验证 / 人机验证策略。
+ */
+export interface PluginAuthProviderDef {
+  /** 插件内唯一标识：小写字母开头 仅小写字母 数字 横线 2-30 位 */
+  key: string;
+  title: string;
+  description?: string;
+  /** 登录页图标地址（http(s) 或站内路径） */
+  logo?: string;
+  /** 默认 oauth2 */
+  group?: 'form' | 'oauth2';
+  /** 后台配置字段 */
+  fields?: PluginAuthProviderField[];
+  /** 表单登录方式在登录页/绑定页的输入字段 */
+  loginFields?: PluginAuthLoginField[];
+  /** 是否允许已登录用户在个人中心绑定该方式（默认 false） */
+  supportsBinding?: boolean;
+  /** 首次登录未匹配到本地账号时 是否自动创建本地账号并授予注册默认角色（默认 false） */
+  autoCreate?: boolean;
+  /** OAuth2：返回第三方授权跳转地址（必须是 http(s)） */
+  authorize?: (ctx: PluginAuthOAuthContext) => Promise<string> | string;
+  /** OAuth2：用回调 code 换取归一化用户资料 */
+  exchange?: (
+    ctx: PluginAuthExchangeContext
+  ) => Promise<PluginAuthProviderProfile | null> | PluginAuthProviderProfile | null;
+  /** 表单方式：校验用户输入 返回归一化用户资料；验证失败返回 null */
+  verify?: (
+    ctx: PluginAuthVerifyContext
+  ) => Promise<PluginAuthProviderProfile | null> | PluginAuthProviderProfile | null;
+}
+
+export interface PluginAuthProvidersApi {
+  /** 插件启动时注册登录方式 与既有登录方式或同插件其它方式 key 冲突时忽略 */
+  register: (def: PluginAuthProviderDef) => void;
 }
 
 // ═══════════════ 附件上传场景注册 ═══════════════
