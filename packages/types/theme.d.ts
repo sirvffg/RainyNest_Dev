@@ -75,6 +75,10 @@ export interface PostDetailTemplateProps {
         date: Date;
         /** 浏览量 */
         views: number;
+        /** 预计阅读时间（分钟，宿主统一估算，至少 1） */
+        readingMinutes: number;
+        /** 正文字数（中日韩按字计，英文按词计） */
+        wordCount: number;
         category: {
             name: string;
             slug: string;
@@ -93,6 +97,7 @@ export interface PostDetailTemplateProps {
         tocDesktop: ReactNode;
         comments: ReactNode;
         contentBlocks: ReactNode;
+        related: ReactNode;
     };
 }
 export interface PageTemplateProps {

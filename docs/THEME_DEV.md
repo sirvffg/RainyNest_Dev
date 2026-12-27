@@ -1583,6 +1583,8 @@ Props：
 | `post.author` | `string` | 作者展示名 |
 | `post.date` | `Date` | 发布时间，缺失时使用创建时间 |
 | `post.views` | `number` | 浏览量 |
+| `post.readingMinutes` | `number` | 预计阅读时间（分钟，至少 1） |
+| `post.wordCount` | `number` | 正文字数（中日韩按字计，英文按词计） |
 | `post.category` | `{ name: string; slug: string } \| null` | 分类 |
 | `post.tags` | `{ name: string; slug: string }[]` | 标签 |
 | `post.coverImage` | `string \| null` | 封面图 |
@@ -1593,8 +1595,13 @@ Props：
 | `slots.tocDesktop` | `ReactNode` | 桌面端目录 |
 | `slots.comments` | `ReactNode` | 评论表单、评论列表或第三方评论 HTML |
 | `slots.contentBlocks` | `ReactNode` | 插件文末追加块 |
+| `slots.related` | `ReactNode` | 相关文章区块（宿主推荐，空则不渲染） |
 
 数据来源：`app/(site)/blog/[slug]/page.tsx`。只渲染 `PUBLISHED` 文章，否则 404。`html` 由 `renderMarkdown` 生成，包含插件预处理、代码高亮、KaTeX、Callout 等。`commentsCount` 是顶层评论条数，不是包含回复的总数。评论关闭时 `slots.comments` 会渲染关闭提示。
+
+`readingMinutes` / `wordCount` 由宿主 [lib/markdown/reading-time.ts](../lib/markdown/reading-time.ts) 的 `estimateReadingStats(post.content)` 统一计算：先剔除代码块、行内代码、图片链接与 HTML 标签，中日韩字符按 400 字/分钟、英文按 200 词/分钟折算，向上取整且最少 1 分钟；字数 = 中日韩字符数 + 英文词数。主题模板直接拿到算好的值，不要自己再解析 Markdown 或调用插件——全站只有这一套估算实现。
+
+`slots.related` 由宿主 [lib/post/related.ts](../lib/post/related.ts) 统一推荐：召回共享标签或同分类的已发布文章，共享标签每个 3 分、同分类加 1 分，同分按发布时间倒序取前 5 篇；查询失败或无结果时为 `null`，模板按需摆放即可，不需要自己请求接口。同样的数据也通过公开接口 `GET /api/posts/related?slug=...` 提供。
 
 最小示例：
 
@@ -1617,7 +1624,7 @@ export default function PostTemplate({
         )}
         <h1 className="mt-2 text-3xl md:text-4xl font-bold tracking-tight">{post.title}</h1>
         <p className="mt-3 text-sm text-fg-muted">
-          {post.author} · {post.date.toLocaleDateString('zh-CN')} · {post.views} 次阅读 · {commentsCount} 条评论
+          {post.author} · {post.date.toLocaleDateString('zh-CN')} · {post.views} 次阅读 · 约 {post.readingMinutes} 分钟 · {post.wordCount} 字 · {commentsCount} 条评论
         </p>
       </header>
 
@@ -1629,6 +1636,7 @@ export default function PostTemplate({
       <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_220px]">
         <div>
           <div className="markdown-body anim-fade-in" dangerouslySetInnerHTML={{ __html: html }} />
+          {slots.related}
           {slots.contentBlocks}
           <section className="mt-10">{slots.comments}</section>
         </div>
@@ -1660,7 +1668,7 @@ export default function PostTemplate({
 
 功能：文章详情别名，Props 与 7.4 完全相同。
 
-Props：`post`、`html`、`commentsCount`、`slots.tocMobile`、`slots.tocDesktop`、`slots.comments`、`slots.contentBlocks`。
+Props：`post`、`html`、`commentsCount`、`slots.tocMobile`、`slots.tocDesktop`、`slots.comments`、`slots.contentBlocks`、`slots.related`。`post` 同样包含 `readingMinutes` / `wordCount`。
 
 slots：与 7.4 完全相同，用途也相同。
 

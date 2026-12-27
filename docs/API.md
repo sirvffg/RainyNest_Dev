@@ -803,6 +803,44 @@ curl.exe -X POST "http://localhost:3000/api/posts/preview" `
   -d '{\"content\":\"# 标题\"}'
 ```
 
+#### 4.1.7 相关文章推荐
+
+`GET /api/posts/related`
+
+用途：按共享标签与分类推荐已发布文章。`/blog/[slug]` 详情页与主题 `slots.related` 使用同一份实现（`lib/post/related.ts`），插件不再提供推荐接口。
+
+鉴权：公开。只返回已发布文章的公开字段（slug、标题、摘要、发布时间），不含草稿与任何用户私有数据。
+
+Query 参数：
+
+| 参数 | 类型 | 必填 | 默认值 | 约束 |
+| --- | --- | --- | --- | --- |
+| `slug` | string | 是 | 无 | 当前文章 slug；不存在或非 `PUBLISHED` 返回空列表 |
+| `limit` | number | 否 | 5 | 1–20 |
+
+打分规则：召回共享标签或同分类的已发布文章（按发布时间取最近 200 篇为候选集），共享标签每个 3 分、同分类加 1 分，同分按发布时间倒序，取前 `limit` 条。
+
+成功响应 `200`：
+
+```json
+{
+  "list": [
+    {
+      "slug": "rainynest-hello-world",
+      "title": "RainyNest 安装成功",
+      "summary": "恭喜你成功部署 RainyNest 博客系统。",
+      "publishedAt": "2026-11-01T02:00:00.000Z"
+    }
+  ]
+}
+```
+
+响应头带 `Cache-Control: public, max-age=60, stale-while-revalidate=300`。
+
+```powershell
+curl.exe "http://localhost:3000/api/posts/related?slug=rainynest-hello-world&limit=5"
+```
+
 ### 4.2 分类
 
 #### 4.2.1 分类列表
