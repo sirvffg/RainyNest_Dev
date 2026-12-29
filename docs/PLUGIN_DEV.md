@@ -3673,6 +3673,87 @@ userDetailTab: [
 ],
 ```
 
+#### 6.13.7 `userContentSection`
+
+宿主：`GET /api/console/users/[id]/content`（`?type=sections` 取分块清单，`?type=plugin&key=<插件slug>:<key>&page=1` 取分块数据）；后台用户详情「内容」页。
+
+作用：插件自己提交并保存的内容（收藏、投稿、工单等）在用户详情「内容」里按分块展示，排在系统六类（文章 / 页面 / 评论 / 说说 / 友链 / 附件）之后，数量徽标、空态、分页都由宿主统一渲染，插件不用写任何后台页面。
+
+类型：
+
+```ts
+interface UserContentSectionDef {
+  /** 插件内唯一键，宿主拼成 `<插件slug>:<key>` */
+  key: string;
+  /** 分块名，如「收藏」 */
+  label: string;
+  /** 声明后只有拥有其中任一权限的管理员能看到该分块 */
+  permissions?: string[];
+  /** 该用户在该分块下的内容数量；返回 0 时分块不展示 */
+  count: (userId: string) => number | Promise<number>;
+  list: (query: {
+    userId: string;
+    page: number;
+    pageSize: number;
+  }) => { items: UserContentItemDef[]; total?: number } | Promise<{
+    items: UserContentItemDef[];
+    total?: number;
+  }>;
+}
+
+interface UserContentItemDef {
+  id: string;
+  title: string;
+  excerpt?: string | null;
+  /** 走宿主内置状态徽标映射，留空不显示徽标 */
+  status?: string | null;
+  createdAt?: string | Date | null;
+  meta?: string | null;
+  /** 填写后列表出现「打开」 */
+  url?: string | null;
+}
+```
+
+示例（数据来自插件自己的表）：
+
+```ts
+userContentSection: [
+  {
+    key: 'favorites',
+    label: '收藏',
+    permissions: ['plugin:my-plugin:manage'],
+    count: (userId) => ctx.db.favorite.count({ where: { userId } }),
+    list: async ({ userId, page, pageSize }) => {
+      const where = { userId };
+      const [rows, total] = await Promise.all([
+        ctx.db.favorite.findMany({ where, skip: (page - 1) * pageSize, take: pageSize, orderBy: { createdAt: 'desc' } }),
+        ctx.db.favorite.count({ where }),
+      ]);
+      return {
+        items: rows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          excerpt: row.note ?? null,
+          status: row.visible ? 'PUBLISHED' : 'DRAFT',
+          createdAt: row.createdAt,
+          meta: row.source,
+          url: row.url,
+        })),
+        total,
+      };
+    },
+  },
+],
+```
+
+说明：
+
+- `status` 使用宿主内置映射（PUBLISHED / APPROVED / active / DRAFT / SCHEDULED / PENDING / REJECTED / trashed 等），未列出的值原样展示，留空则不显示徽标。
+- `createdAt` 留空则列表不显示时间；`total` 省略时按当前页条数计。
+- `count` 返回 0 时该分块不出现在内容里，避免每个用户都挂一排空分块。
+- `count` 抛错按 0 处理（分块隐藏），`list` 抛错接口返回 500，两者都只影响本插件分块，不影响系统六类内容。
+- 这里的 `permissions` 只控制分块是否展示；插件内容的增删改必须在插件自己的 `customApi` 里校验权限（4.10），不能只靠隐藏分块。
+
 ### 6.14 后台路由
 
 #### 6.14.1 `customAdminRoutes`
@@ -5755,14 +5836,15 @@ npm run pack
 | 39 | `pluginInstallTab` | 数组 | 插件安装 | `/api/console/plugins` |
 | 40 | `backupTab` | 数组 | 备份页 | `/api/console/backup` |
 | 41 | `userDetailTab` | 数组 | 用户详情 | `/api/console/users` |
-| 42 | `editorCreate` | 函数/数组 | 编辑器 | `/api/plugin/editor-actions` |
-| 43 | `commentEditorReplace` | 函数 | 评论区（已接入） | `ui.ts` |
-| 44 | `commentListItemContentReplace` | 函数 | 评论列表（已接入） | `ui.ts` |
-| 45 | `commentSubjectRef` | 函数/数组 | 评论来源 | `/api/comments` |
-| 46 | `customAdminRoutes` | 数组 | 后台页面 | `app/console/plugin-ext` |
-| 47 | `customFrontendRoutes` | 数组 | 前台页面 | `app/(site)/p/[...path]` |
-| 48 | `customUcRoutes` | 数组 | 个人中心页面 | `app/uc/p/[slug]/[[...path]]` |
-| 49 | `customApi` | 数组 | 自定义 API | `app/api/plugin/[...path]` |
+| 42 | `userContentSection` | 数组 | 用户详情「内容」 | `/api/console/users/[id]/content` |
+| 43 | `editorCreate` | 函数/数组 | 编辑器 | `/api/plugin/editor-actions` |
+| 44 | `commentEditorReplace` | 函数 | 评论区（已接入） | `ui.ts` |
+| 45 | `commentListItemContentReplace` | 函数 | 评论列表（已接入） | `ui.ts` |
+| 46 | `commentSubjectRef` | 函数/数组 | 评论来源 | `/api/comments` |
+| 47 | `customAdminRoutes` | 数组 | 后台页面 | `app/console/plugin-ext` |
+| 48 | `customFrontendRoutes` | 数组 | 前台页面 | `app/(site)/p/[...path]` |
+| 49 | `customUcRoutes` | 数组 | 个人中心页面 | `app/uc/p/[slug]/[[...path]]` |
+| 50 | `customApi` | 数组 | 自定义 API | `app/api/plugin/[...path]` |
 
 ### 14.2 类型速查
 
@@ -5792,6 +5874,8 @@ import type {
   ListItemOperationDef,
   ListItemFieldDef,
   TabDef,
+  UserContentSectionDef,
+  UserContentItemDef,
   EditorActionDef,
   CommentFieldDef,
   CommentSubjectRefDef,
@@ -5818,6 +5902,8 @@ import type {
 | `ListItemOperationDef` | `label`、`icon?`、`variant?`、`onClick?`、`permissions?` |
 | `ListItemFieldDef` | `key`、`label`、`width?`、`sortable?`、`render` |
 | `TabDef` | `key`、`label`、`icon?`、`permissions?`、`component` |
+| `UserContentSectionDef` | `key`、`label`、`permissions?`、`count`、`list` |
+| `UserContentItemDef` | `id`、`title`、`excerpt?`、`status?`、`createdAt?`、`meta?`、`url?` |
 | `EditorActionDef` | `key`、`label`、`icon?`、`tooltip?`、`insert?`、`wrap?`、`shortcut?`、`request?`、`items?`、`after?`、`permissions?` |
 | `EditorToolItemDef` | `key`、`label`、`icon?`、`tooltip?`、`insert?`、`wrap?`、`shortcut?`、`request?` |
 | `EditorToolRequestDef` | `path`、`method?`、`apply?` |

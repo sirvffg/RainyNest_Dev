@@ -471,6 +471,11 @@ export interface PluginScheduler {
   register: (options: SchedulerRegisterOptions) => () => void;
   /** 查看全部已注册任务（含宿主内置任务） */
   list: () => SchedulerTaskInfo[];
+  /**
+   * 在任务执行中追加一条明细，落到该任务当天的运行日志（后台「定时任务」页可查看）。
+   * 不在任务执行里调用时无任何副作用。
+   */
+  log?: (line: string) => void;
 }
 
 // ═══════════════ 服务端扩展点 ═══════════════
@@ -781,6 +786,47 @@ export interface TabDef {
   component: ComponentType | (() => Promise<{ default: ComponentType }>);
 }
 
+/** 用户详情「内容」里单条插件内容 */
+export interface UserContentItemDef {
+  id: string;
+  title: string;
+  excerpt?: string | null;
+  /** 状态码，宿主内置映射（PUBLISHED / APPROVED / active / DRAFT / PENDING / REJECTED 等）；留空不显示徽标 */
+  status?: string | null;
+  createdAt?: string | Date | null;
+  meta?: string | null;
+  /** 前台地址，填写后列表显示「打开」 */
+  url?: string | null;
+}
+
+/** 插件内容分页查询参数 */
+export interface UserContentQuery {
+  /** 当前被查看的用户 ID */
+  userId: string;
+  page: number;
+  pageSize: number;
+}
+
+/** 插件内容分页结果；total 省略时按 items.length 计 */
+export interface UserContentResult {
+  items: UserContentItemDef[];
+  total?: number;
+}
+
+/**
+ * 用户详情「内容」分块：插件提交的内容（收藏 / 投稿 / 工单等）按此声明后，
+ * 出现在后台用户详情「内容」页的系统六类之后，数量与分页由宿主统一渲染。
+ */
+export interface UserContentSectionDef {
+  /** 插件内唯一键，宿主拼成 `<插件slug>:<key>` */
+  key: string;
+  label: string;
+  permissions?: string[];
+  /** 该用户在该分块下的内容数量；返回 0 时该分块不显示 */
+  count: (userId: string) => number | Promise<number>;
+  list: (query: UserContentQuery) => UserContentResult | Promise<UserContentResult>;
+}
+
 /** 编辑器工具请求：点击后调用插件自身 customApi，用返回文本修改文章 */
 export interface EditorToolRequestDef {
   /** 相对插件自身的 API 路径，如 '/rewrite'；宿主请求 /api/plugin/<插件slug><path> */
@@ -887,6 +933,8 @@ export interface ExtensionHandlers {
   pluginInstallTab?: TabDef[];
   backupTab?: TabDef[];
   userDetailTab?: TabDef[];
+  /** 用户详情「内容」分块：插件提交的内容统一在系统六类之后展示 */
+  userContentSection?: UserContentSectionDef[];
   editorCreate?: () => EditorActionDef[];
   commentEditorReplace?: () => ComponentType | null;
   commentListItemContentReplace?: () => ComponentType | null;
