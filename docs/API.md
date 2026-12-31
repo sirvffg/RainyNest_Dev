@@ -438,46 +438,54 @@ LDAP 不是独立路由，而是凭据登录的分支：
 ### 3.1 角色模型
 
 - RBAC 2.0：`User` — `UserRole` — `Role` — `RolePermission` — `Permission`。
-- 内置角色（`prisma/seed.ts`）：
+- 内置角色（`prisma/seed.ts` + `lib/permission/registry.ts` 的 `CORE_ROLE_PERMISSIONS`）：
 
 | 角色 name | 显示名 | `forbidConsole` | 说明 |
 | --- | --- | --- | --- |
 | `administrator` | 超级管理员 | false | 登录时直接获得 `permissions: ["*"]` |
-| `editor` | 编辑 | false | 内容管理（文章/页面/分类/标签/说说/相册/友链/评论/菜单部分） |
-| `author` | 作者 | false | 文章创建/更新、评论查看、图片上传 |
-| `viewer` | 访客用户 | true | 注册默认角色，仅 `uc:login` |
+| `editor` | 编辑 | false | 内容管理全放行：文章/页面/说说的 `view:all` + `edit:all`，留言 `view:all` + `edit:all`，外加分类/标签/相册/友链/评论/菜单/表情库、`settings:view`、`stats:view`、`scheduler:manage` |
+| `author` | 作者 | false | `post:create`，四类内容的 `view:own` + `edit:own`，`photo:upload`；**无 `console:login`，进不去 `/console`** |
+| `trusted_author` | 信任作者 | true | 与 `author` 相同，额外有 `post:publish`（个人中心投稿免审核） |
+| `viewer` | 访客用户 | true | 注册默认角色，无权限点，只能进前台与个人中心 |
+| `link-owner` | 友链管理 | true | 仅 `link:self:manage`，维护自己的友链 |
 
 - 超级管理员判定：JWT 中 `roles` 包含 `administrator`，或 `permissions` 包含 `*`。
-- `forbidConsole` 为 `true` 的角色不能进入 `/console`。
+- `forbidConsole` 为 `true` 的角色不能进入 `/console`；其余角色还需要 `console:login` 权限，`middleware.ts` 用 JWT 里缓存的权限列表判断。
 
 ### 3.2 权限键总表
 
-以下是 `prisma/seed.ts` 中写入的 78 个权限键（按分组）：
+以下是 `lib/permission/registry.ts` 中登记的内置权限键（当前 76 个，按分组；插件还可以通过 `permissionProvider` 注册自己的权限）。内容类资源用三段式 `资源:动作:范围`：
+
+- `view:all` 查看全部（含他人草稿 / 未发布 / 待审核），`view:own` 只看自己的
+- `edit:all` 改删全部（含审核、置顶、回复），`edit:own` 只改删自己的
+- 删除并入 `edit` 范围，不再单独设 `*:delete`；判定统一走 `lib/permission/scope.ts` 的 `viewScope()` / `canEditResource()`
 
 | 分组 | 权限键 |
 | --- | --- |
-| 内容 | `post:list`、`post:get`、`post:create`、`post:update`、`post:delete`、`post:publish`、`post:unpublish` |
-| 内容 | `page:list`、`page:get`、`page:create`、`page:update`、`page:delete` |
-| 内容 | `category:list`、`category:get`、`category:create`、`category:update`、`category:delete` |
-| 内容 | `tag:list`、`tag:get`、`tag:create`、`tag:update`、`tag:delete` |
-| 内容 | `moment:list`、`moment:create`、`moment:update`、`moment:delete` |
-| 内容 | `gallery:list`、`gallery:create`、`gallery:update`、`gallery:delete` |
-| 内容 | `link:list`、`link:create`、`link:update`、`link:delete` |
-| 内容 | `comment:list`、`comment:get`、`comment:approve`、`comment:reject`、`comment:delete` |
+| 内容 | `post:create`、`post:publish`、`post:review`、`post:view:all`、`post:view:own`、`post:edit:all`、`post:edit:own` |
+| 内容 | `page:create`、`page:view:all`、`page:view:own`、`page:edit:all`、`page:edit:own` |
+| 内容 | `moment:create`、`moment:view:all`、`moment:view:own`、`moment:edit:all`、`moment:edit:own` |
+| 内容 | `guestbook:view:all`、`guestbook:view:own`、`guestbook:edit:all`、`guestbook:edit:own` |
+| 内容 | `category:create`、`category:update`、`category:delete` |
+| 内容 | `tag:create`、`tag:update`、`tag:delete` |
+| 内容 | `gallery:create`、`gallery:update`、`gallery:delete` |
+| 内容 | `link:create`、`link:update`、`link:delete`、`link:view`、`link:group:manage`、`link:import`、`link:verify`、`link:application:review`、`link:self:manage` |
+| 内容 | `comment:approve`、`comment:reject`、`comment:delete` |
 | 内容 | `photo:upload`、`photo:delete` |
-| 内容 | `menu:list`、`menu:create`、`menu:update`、`menu:delete` |
-| 用户 | `user:list`、`user:create`、`user:update`、`user:delete`、`user:reset-password`、`user:assign-role` |
-| 用户 | `role:list`、`role:create`、`role:update`、`role:delete`、`role:assign-permission` |
-| 系统 | `site:config`、`seo:config`、`smtp:config`、`menu:config`、`theme:activate` |
-| 扩展 | `plugin:list`、`plugin:install`、`plugin:uninstall`、`plugin:activate`、`plugin:deactivate`、`plugin:config` |
-| 扩展 | `theme:list`、`theme:install`、`theme:uninstall`、`theme:preview`、`theme:config` |
-| 工具 | `analytics:view`、`analytics:export`、`backup:create`、`backup:restore` |
-| 控制台 | `console:login`、`console:access`、`uc:login` |
+| 内容 | `menu:create`、`menu:update`、`menu:delete`、`emoji:manage` |
+| 用户 | `user:list`、`user:create`、`user:update`、`user:delete`、`user:reset-password`、`user:assign-role`、`ban:manage` |
+| 用户 | `role:list`、`role:create`、`role:update`、`role:delete` |
+| 系统 | `settings:view`、`settings:update`、`scheduler:manage` |
+| 扩展 | `plugin:install`、`plugin:uninstall`、`plugin:activate`、`plugin:deactivate`、`plugin:config` |
+| 扩展 | `theme:install`、`theme:uninstall`、`theme:config`、`theme:activate` |
+| 工具 | `tool:maintenance`、`stats:view`、`backup:manage` |
+| 控制台 | `console:login`（进后台）、`console:access`（后台框架级读取：插件侧栏、仪表盘小组件、编辑器组件清单） |
 
 注意：
 
-- `console:access` 已在 seed 中登记并授予 `editor` / `author` 角色，`GET /api/console/plugin-nav`、`GET /api/console/plugin-widgets` 会正常放行；仅超级管理员（`*`）与这两个角色默认可用，自定义角色需在角色权限里勾选。
-- 代码中检查 `plugin:list`、`theme:list`、`analytics:view` 等键的位置见各接口小节；部分路由仅要求登录而不校验权限。
+- 新增权限点只改 `lib/permission/registry.ts`：新库由 seed 写入，老库在打开角色管理时由 `lib/permission/bootstrap.ts` 补注册，并按 `SPLIT_MIGRATIONS` 把旧权限的持有者迁到新权限点。
+- `console:access` 只授予 `editor`（后台框架级读取）；`author` / `trusted_author` 不持有任何 `console:*`、`stats:view`、`scheduler:manage`，进 `/console` 会被 `middleware.ts` 直接挡回前台。`bootstrap.ts` 的 `ROLE_PERMISSION_REVOKE` 每次打开角色管理都会清掉这两个角色的后台侧权限，移除历史迁移留下的残留。
+- 代码中校验权限的入口：接口用 `lib/api-auth.ts` 的 `requirePermission` / `hasPermission`，内容类资源用 `lib/permission/scope.ts` 的 `viewScope()` / `canEditResource()`，页面准入用 `hasPermission` + `hasResourceEntry`。
 
 ### 3.3 401 与 403 的判定位置
 
@@ -485,6 +493,7 @@ LDAP 不是独立路由，而是凭据登录的分支：
 | --- | --- | --- |
 | 未登录访问需登录接口 | `requirePermission` / 路由内 `auth()` | `401 {"error":"未登录"}` |
 | 已登录但缺权限 | `requirePermission` | `403 {"error":"没有执行此操作的权限"}` |
+| 已登录但没有该条内容的编辑范围 | `lib/permission/scope.ts` 的 `canEditResource()`（`edit:all` 放行，`edit:own` 要求作者本人） | `403 {"error":"没有编辑该文章的权限"}` 等 |
 | 访问 `/console/*` 页面（非 API） | `middleware.ts` | 未登录重定向 `/signin?redirect=/console/...`；`forbidConsole` 或缺 `console:login` 重定向 `/` |
 | 插件自定义 API 需要登录 | `app/api/plugin/[...path]/route.ts` | `401 {"error":"Unauthorized"}` |
 
@@ -681,7 +690,7 @@ curl.exe "http://localhost:3000/api/posts/clx0post0001abcd1234efgh"
 
 用途：部分更新文章；`tags` 传数组时整体替换标签；`content` 变更时重算 `html` 与 `words`。
 
-鉴权：登录 + `post:update`。
+鉴权：登录 + 编辑范围（`post:edit:all` 可改任意文章，`post:edit:own` 只能改 `authorId` 为自己的文章），无编辑范围返回 403；改为已发布仍需 `post:publish`。
 
 请求体（全部可选，至少传一个字段才有实际效果）：
 
@@ -730,7 +739,7 @@ curl.exe "http://localhost:3000/api/posts/clx0post0001abcd1234efgh"
 | --- | --- |
 | 400 | JSON 非法 / 参数校验失败 / Slug 已存在，请更换 |
 | 401 | 未登录 |
-| 403 | 缺少 `post:update` |
+| 403 | 没有该文章的编辑范围（无 `post:edit:all` 且不是自己的文章） |
 | 404 | 文章不存在 |
 | 500 | 更新文章失败 |
 
@@ -747,7 +756,7 @@ curl.exe -X PUT "http://localhost:3000/api/posts/clx0post0001abcd1234efgh" `
 
 用途：删除文章，`PostTag` 与评论由数据库级联删除。
 
-鉴权：登录 + `post:delete`。
+鉴权：登录 + 编辑范围（`post:edit:all` 可删任意文章，`post:edit:own` 只能删自己的）。
 
 成功响应 `200`：
 
@@ -760,7 +769,7 @@ curl.exe -X PUT "http://localhost:3000/api/posts/clx0post0001abcd1234efgh" `
 | 状态码 | 含义 |
 | --- | --- |
 | 401 | 未登录 |
-| 403 | 缺少 `post:delete` |
+| 403 | 没有该文章的编辑范围（无 `post:edit:all` 且不是自己的文章） |
 | 404 | 文章不存在 |
 
 ```powershell
@@ -1203,7 +1212,7 @@ curl.exe "http://localhost:3000/api/pages/clx0page0001abcd1234efgh"
 
 `PUT /api/pages/{id}`
 
-鉴权：登录 + `page:update`。
+鉴权：登录 + 编辑范围（`page:edit:all` 可改任意页面，`page:edit:own` 只能改自己创建的页面）。
 
 请求体（可选）：`title`、`slug`、`content`、`summary`、`status`（`DRAFT`/`PUBLISHED`）、`order`、`showSidebar`、`sidebarContent`。
 
@@ -1222,7 +1231,7 @@ curl.exe -X PUT "http://localhost:3000/api/pages/clx0page0001abcd1234efgh" `
 
 `DELETE /api/pages/{id}`
 
-鉴权：登录 + `page:delete`。
+鉴权：登录 + 编辑范围（`page:edit:all` 可删任意页面，`page:edit:own` 只能删自己创建的页面）。
 
 成功响应 `200`：
 
@@ -1814,7 +1823,7 @@ curl.exe -X POST "http://localhost:3000/api/moments" `
 
 `PUT /api/moments/{id}`
 
-鉴权：登录 + `moment:update`。
+鉴权：登录 + 编辑范围（`moment:edit:all` 可改任意说说，`moment:edit:own` 只能改自己的）。
 
 请求体（可选）：`content`（1–5000）、`images`（≤9，空数组会写成 `null`）、`status`（`PUBLISHED` / `DRAFT`）。
 
@@ -1833,7 +1842,7 @@ curl.exe -X PUT "http://localhost:3000/api/moments/clx0mom0001abcd1234efgh" `
 
 `DELETE /api/moments/{id}`
 
-鉴权：登录 + `moment:delete`。
+鉴权：登录 + 编辑范围（`moment:edit:all` 可删任意说说，`moment:edit:own` 只能删自己的）。
 
 成功响应 `200`：
 
@@ -3931,11 +3940,11 @@ export interface ApiMiddlewareDef {
 
 | Method | Path | 鉴权 | 权限键 | 说明 | 源文件 |
 | --- | --- | --- | --- | --- | --- |
-| GET | `/api/posts` | 公开 | - | 文章列表 | `app/api/posts/route.ts` |
+| GET | `/api/posts` | 公开/登录 | - | 文章列表（`post:view:all` 看全部，`post:view:own` 只看自己，其余仅已发布） | `app/api/posts/route.ts` |
 | POST | `/api/posts` | 登录 | `post:create` | 创建文章 | `app/api/posts/route.ts` |
 | GET | `/api/posts/{id}` | 公开 | - | 文章详情 | `app/api/posts/[id]/route.ts` |
-| PUT | `/api/posts/{id}` | 登录 | `post:update` | 更新文章 | `app/api/posts/[id]/route.ts` |
-| DELETE | `/api/posts/{id}` | 登录 | `post:delete` | 删除文章 | `app/api/posts/[id]/route.ts` |
+| PUT | `/api/posts/{id}` | 登录 | `post:edit:all` 或 `post:edit:own` | 更新文章（own 仅限自己的） | `app/api/posts/[id]/route.ts` |
+| DELETE | `/api/posts/{id}` | 登录 | `post:edit:all` 或 `post:edit:own` | 删除文章（own 仅限自己的） | `app/api/posts/[id]/route.ts` |
 | POST | `/api/posts/preview` | 登录 | - | Markdown 预览 | `app/api/posts/preview/route.ts` |
 | GET | `/api/categories` | 公开 | - | 分类列表 | `app/api/categories/route.ts` |
 | POST | `/api/categories` | 登录 | `category:create` | 创建分类 | `app/api/categories/route.ts` |
@@ -3946,11 +3955,13 @@ export interface ApiMiddlewareDef {
 | PUT | `/api/tags/{id}` | 登录 | `tag:update` | 更新标签 | `app/api/tags/[id]/route.ts` |
 | DELETE | `/api/tags/{id}` | 登录 | `tag:delete` | 删除标签 | `app/api/tags/[id]/route.ts` |
 | POST | `/api/tags/merge` | 登录 | `tag:update` | 合并标签 | `app/api/tags/merge/route.ts` |
-| GET | `/api/pages` | 公开 | - | 页面列表 | `app/api/pages/route.ts` |
+| GET | `/api/pages` | 公开/登录 | - | 页面列表（`page:view:all` 看全部，`page:view:own` 只看自己，其余仅已发布） | `app/api/pages/route.ts` |
 | POST | `/api/pages` | 登录 | `page:create` | 创建页面 | `app/api/pages/route.ts` |
-| GET | `/api/pages/{id}` | 公开 | - | 页面详情 | `app/api/pages/[id]/route.ts` |
-| PUT | `/api/pages/{id}` | 登录 | `page:update` | 更新页面 | `app/api/pages/[id]/route.ts` |
-| DELETE | `/api/pages/{id}` | 登录 | `page:delete` | 删除页面 | `app/api/pages/[id]/route.ts` |
+| GET | `/api/pages/{id}` | 公开/登录 | - | 页面详情（草稿需 `page:view:all` 或自己的 `page:view:own`） | `app/api/pages/[id]/route.ts` |
+| PUT | `/api/pages/{id}` | 登录 | `page:edit:all` 或 `page:edit:own` | 更新页面（own 仅限自己创建的） | `app/api/pages/[id]/route.ts` |
+| DELETE | `/api/pages/{id}` | 登录 | `page:edit:all` 或 `page:edit:own` | 删除页面（own 仅限自己创建的） | `app/api/pages/[id]/route.ts` |
+| POST | `/api/pages/batch` | 登录 | `page:edit:all` 或 `page:edit:own` | 批量发布 / 转草稿 / 删除（own 自动过滤自己的） | `app/api/pages/batch/route.ts` |
+| GET | `/api/pages/{id}/references` | 登录 | `page:edit:all` 或 `page:edit:own` | 删除前的菜单引用检查 | `app/api/pages/[id]/references/route.ts` |
 | GET | `/api/comments` | 公开/登录 | - | 评论列表（公开树 / 后台列表） | `app/api/comments/route.ts` |
 | POST | `/api/comments` | 登录 | - | 发表评论 | `app/api/comments/route.ts` |
 | PUT | `/api/comments/{id}` | 登录 | `comment:approve` 或 `comment:reject` | 审核评论 | `app/api/comments/[id]/route.ts` |
@@ -3964,10 +3975,10 @@ export interface ApiMiddlewareDef {
 | POST | `/api/links` | 登录 | `link:create` | 创建友链 | `app/api/links/route.ts` |
 | PUT | `/api/links/{id}` | 登录 | `link:update` | 更新友链 | `app/api/links/[id]/route.ts` |
 | DELETE | `/api/links/{id}` | 登录 | `link:delete` | 删除友链 | `app/api/links/[id]/route.ts` |
-| GET | `/api/moments` | 公开/登录 | - | 说说列表 | `app/api/moments/route.ts` |
+| GET | `/api/moments` | 公开/登录 | - | 说说列表（`moment:view:all` 看全部，`moment:view:own` 只看自己，其余仅已发布） | `app/api/moments/route.ts` |
 | POST | `/api/moments` | 登录 | `moment:create` | 发布说说 | `app/api/moments/route.ts` |
-| PUT | `/api/moments/{id}` | 登录 | `moment:update` | 更新说说 | `app/api/moments/[id]/route.ts` |
-| DELETE | `/api/moments/{id}` | 登录 | `moment:delete` | 删除说说 | `app/api/moments/[id]/route.ts` |
+| PUT | `/api/moments/{id}` | 登录 | `moment:edit:all` 或 `moment:edit:own` | 更新说说（own 仅限自己的） | `app/api/moments/[id]/route.ts` |
+| DELETE | `/api/moments/{id}` | 登录 | `moment:edit:all` 或 `moment:edit:own` | 删除说说（own 仅限自己的） | `app/api/moments/[id]/route.ts` |
 | GET | `/api/menu` | 公开 | - | 菜单树 | `app/api/menu/route.ts` |
 | POST | `/api/menu` | 登录 | `menu:create` | 创建菜单 | `app/api/menu/route.ts` |
 | PUT | `/api/menu/{id}` | 登录 | `menu:update` | 更新菜单 | `app/api/menu/[id]/route.ts` |

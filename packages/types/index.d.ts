@@ -10,7 +10,6 @@ export interface HostSiteSetting {
     id: string;
     title: string;
     description: string;
-    keywords: string;
 }
 export interface PluginDbStatement {
     run(...params: unknown[]): {
@@ -793,21 +792,58 @@ export interface CommentSubjectRefDef {
     href: (item: Record<string, any>) => string;
     icon?: string;
 }
+export type CommentReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+/** beforeCommentApprove 的入参：主程序已算好的默认状态随参数下发，插件只需在需要时覆盖 */
+export interface CommentApproveInput {
+    postId: string;
+    /** 非文章/页面的评论挂载点（如 links 友链墙），与 postId 互斥 */
+    targetKey?: string | null;
+    userId: string;
+    content: string;
+    parentId?: string | null;
+    ip?: string;
+    userAgent?: string;
+    /** 主程序按站点「评论审核」开关与当前用户权限得出的默认状态 */
+    defaultStatus: CommentReviewStatus;
+}
+/** 返回字符串等价于 { status }；reason 会写入评论的拒绝原因 */
+export type CommentApproveVerdict = CommentReviewStatus | {
+    status: CommentReviewStatus;
+    reason?: string;
+};
+/** 审核动作完成后广播给插件（单个审核与批量审核都会触发） */
+export interface CommentReviewedEvent {
+    commentId: string;
+    from: CommentReviewStatus;
+    to: CommentReviewStatus;
+    reviewerId: string;
+    reason?: string | null;
+}
+export interface SitemapUrlEntry {
+    url: string;
+    lastModified?: string | Date;
+    changeFrequency?: 'always' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'never';
+    priority?: number;
+}
+export interface SitemapSourceDef {
+    /** 全局唯一来源 id，设置页按 id 记住是否展示；建议 <插件slug>-<用途> */
+    id: string;
+    /** 设置页展示的名称 */
+    name: string;
+    /** 该来源输出的链接，相对路径会按站点地址补全 */
+    urls: (string | SitemapUrlEntry)[];
+}
 export interface ExtensionHandlers {
     onMount?: (ctx: PluginContext) => void | Promise<void>;
     beforeSavePost?: (post: Record<string, any>, meta: BeforeSavePostMeta) => void | Promise<void>;
-    beforeCommentApprove?: (comment: {
-        postId: string;
-        userId: string;
-        content: string;
-        parentId?: string | null;
-        ip?: string;
-        userAgent?: string;
-    }) => 'PENDING' | 'APPROVED' | 'REJECTED' | void | Promise<'PENDING' | 'APPROVED' | 'REJECTED' | void>;
+    beforeCommentApprove?: (comment: CommentApproveInput) => CommentApproveVerdict | void | Promise<CommentApproveVerdict | void>;
+    afterCommentReviewed?: (review: CommentReviewedEvent) => void | Promise<void>;
     afterSavePost?: (post: Record<string, any>) => void | Promise<void>;
     beforeDeletePost?: (postId: string) => void | Promise<void>;
     onGenerateMetadata?: (input: MetadataPatchInput) => Record<string, unknown> | Promise<Record<string, unknown>>;
     onRenderMarkdown?: (content: string) => string | Promise<string>;
+    /** sitemap 内容来源：每组在设置页可单独开关，被关闭的组不写进 sitemap.xml */
+    sitemapSources?: () => SitemapSourceDef[] | Promise<SitemapSourceDef[]>;
     excerptGenerator?: (content: string, length: number) => string | Promise<string>;
     injectHead?: () => (string | ReactNode)[] | Promise<(string | ReactNode)[]>;
     injectFooter?: () => (string | ReactNode)[] | Promise<(string | ReactNode)[]>;
